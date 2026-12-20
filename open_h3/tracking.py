@@ -36,9 +36,14 @@ def detections(detector, frames, indices, report):
     size = max(1, round(w * ratio)), max(1, round(h * ratio))
     detector.setInputSize(size)
     before = None
+    last_index = None
+    last_found = None
     for i, index in enumerate(indices):
         if report:
             report(i)
+        if index == last_index:
+            yield False, list(last_found)
+            continue
         frame = frames[index, ..., :3].detach().float().cpu().numpy()
         small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
         bgr = (small[..., ::-1].clip(0, 1) * 255).round().astype(np.uint8)
@@ -53,6 +58,8 @@ def detections(detector, frames, indices, report):
                 x, y = (face[10:12] + face[12:14]) * 0.5
                 if 0 <= x < size[0] and 0 <= y < size[1] and face[3] >= 16:
                     found.append((x * w / size[0], y * h / size[1], face[3] * h / size[1], face[-1]))
+        last_index = index
+        last_found = found
         yield cut, found
 
 

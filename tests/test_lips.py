@@ -161,3 +161,44 @@ class Protect(unittest.TestCase):
         self.mm.throw_exception_if_processing_interrupted.side_effect = RuntimeError("cancel")
         with self.assertRaisesRegex(RuntimeError, "cancel"):
             lips.protect(self.draft, self.refined, mask=torch.ones(16, 24))
+
+    def test_roi_composite_matches_full_frame_bicubic(self):
+        torch.manual_seed(0)
+        src = torch.rand(24, 36, 3)
+        dst = torch.rand(48, 72, 3)
+        tr = lips.source_transform((36, 24), (72, 48), "preserve")
+        for r0, r1, c0, c1 in [(0, 10, 0, 14), (16, 32, 24, 48), (36, 48, 56, 72)]:
+            mask = torch.zeros(48, 72)
+            mask[r0:r1, c0:c1] = 1.0
+            alpha = lips.manual_mask(mask, (72, 48), 4)
+            got = dst.clone()
+            lips.composite(got, src, alpha, tr)
+            # Full-frame bicubic reference
+            xs = (torch.arange(72, dtype=torch.float32) + 0.5) * (2 / (36 * tr[0])) - 1
+            ys = (torch.arange(48, dtype=torch.float32) + 0.5) * (2 / (24 * tr[1])) - 1
+            grid = torch.stack(torch.meshgrid(xs, ys, indexing="xy"), dim=-1)[None]
+            patch = (
+                torch.nn.functional.grid_sample(
+                    src.movedim(-1, 0)[None], grid, mode="bicubic", padding_mode="border", align_corners=False
+                )[0]
+                .movedim(0, -1)
+                .clamp(0, 1)
+            )
+            expected = torch.lerp(dst, patch, alpha.unsqueeze(-1))
+            torch.testing.assert_close(got, expected, atol=1e-4, rtol=1e-4)
+
+    def test_detections_reuses_repeated_source_frames(self):
+        detector = Mock()
+        detector.detect.return_value = (1, np.array([[0, 0, 20, 24, 0, 0, 0, 0, 0, 0, 6, 16, 12, 16, 0.95]]))
+        frames = torch.rand(3, 32, 48, 3)
+        fake_cv2 = SimpleNamespace(
+            INTER_AREA=3,
+            resize=lambda img, size, interpolation=None: np.zeros((size[1], size[0], 3), dtype=img.dtype),
+            absdiff=lambda a, b: np.zeros_like(a),
+        )
+        with patch.dict(sys.modules, {"cv2": fake_cv2}):
+            rows = list(tracking.detections(detector, frames, [0, 0, 1, 1, 1, 2], None))
+        self.assertEqual(detector.detect.call_count, 3)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows[0][1], rows[1][1])
+        self.assertFalse(rows[1][0])

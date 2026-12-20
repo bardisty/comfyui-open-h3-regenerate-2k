@@ -18,6 +18,7 @@ from .video import (
     WINDOW,
     Draft,
     canvas,
+    encode_video,
     fit_size,
     latent_length,
     pass_length,
@@ -131,11 +132,11 @@ def check_vae(vae):
         )
 
 
-def encode_prompt(clip, prompt, pixels, ic):
+def encode_prompt(clip, prompt, pixels, ic, *, sampled=False):
     kwargs = {}
     if ic:
         prompt = TASK + "\n\nScene description: " + prompt
-        frames = pixels[::12].contiguous()
+        frames = pixels if sampled else pixels[::12].contiguous()
         kwargs["minimax_ref_items"] = [
             {"type": "video", "data": frames, "timestamps": [i / 2 for i in range(len(frames))]}
         ]
@@ -210,8 +211,12 @@ def sample(patched, refinement, positive, initial, reference, seed):
             for emb, meta in positive
         ]
 
+        anchor_rows = patchify_video(anchor)
+
         def reference_rows(payload, device):
-            return patchify_video(payload["cond_video_latents"][0]).to(device)
+            latent_ref = payload["cond_video_latents"][0]
+            rows = anchor_rows if latent_ref is anchor else patchify_video(latent_ref)
+            return rows.to(device)
 
         patched.add_object_patch("diffusion_model._cond_video_rows", reference_rows)
     zeros = torch.zeros_like(refinement.silence, device=initial.device)
@@ -393,28 +398,32 @@ def refine(
 
         def on_block(step, index):
             mm.throw_exception_if_processing_interrupted()
-            bar.update_absolute(base + (step + 1) * BLOCKS + index)
+            bar.update_absolute(sample_base + step * BLOCKS + index)
 
-        patched = model.clone()
-        refinement = Refinement(patched, paths, sigmas, sharp, on_block, frames=length)
-        positive = None
-        latents = []
+        n_passes = len(starts)
+        prep_total = n_passes * BLOCKS
+        step_units = (len(sigmas) - 1) * BLOCKS
         t = latent_length(length)
+        references = []
+        guides = []
+        prompt_frames = []
+        # Run each model stage across all windows together so the VAE, Qwen3-VL,
+        # upscaler and DiT stay warm in VRAM instead of evicting one another per pass.
         for index, start in enumerate(starts):
-            base = index * units
-            prefix = f"Pass {index + 1}/{len(starts)}   "
+            prefix = f"Pass {index + 1}/{n_passes}   "
             mm.throw_exception_if_processing_interrupted()
             logging.info(
                 "Open H3 pass %d/%d at frame %d of %d (%d padded frames)",
                 index + 1,
-                len(starts),
+                n_passes,
                 start,
                 count,
                 length,
             )
             stage(prefix + ("Reading latent" if direct else "Encoding draft"))
             pixels = None if direct else source.window(start, size, length, preserve=framing == "preserve")
-            reference = z if direct else vae.encode(pixels)
+            real_frames = min(length, count - start)
+            reference = z if direct else encode_video(vae, pixels, real_frames)
             if tuple(reference.shape) != (1, 24, t, size[1] // 16, size[0] // 16):
                 raise ValueError(f"Unexpected H3 video VAE latent shape {tuple(reference.shape)}.")
             guide = None
@@ -424,12 +433,38 @@ def refine(
                     mm.throw_exception_if_processing_interrupted()
                     stage(prefix + f"Encoding motion reference at {w} x {h}")
                     guide = encode_guide(source, pixels, start, (w, h), framing, vae)
-            bar.update_absolute(base + BLOCKS // 3)
-            if ic or positive is None:
-                stage(prefix + "Encoding prompt")
-                positive = encode_prompt(clip, prompt, pixels, ic)
+            references.append(reference)
+            guides.append(guide)
+            if ic:
+                prompt_frames.append(pixels if n_passes == 1 else pixels[::12].contiguous())
             del pixels
-            bar.update_absolute(base + 2 * BLOCKS // 3)
+            bar.update_absolute((index + 1) * BLOCKS // 3)
+
+        positives = []
+        if ic:
+            for index in range(n_passes):
+                prefix = f"Pass {index + 1}/{n_passes}   "
+                mm.throw_exception_if_processing_interrupted()
+                stage(prefix + "Encoding prompt")
+                if n_passes == 1:
+                    positives.append(encode_prompt(clip, prompt, prompt_frames[index], True))
+                else:
+                    positives.append(encode_prompt(clip, prompt, prompt_frames[index], True, sampled=True))
+                prompt_frames[index] = None
+                bar.update_absolute(n_passes * BLOCKS // 3 + (index + 1) * BLOCKS // 3)
+        else:
+            mm.throw_exception_if_processing_interrupted()
+            stage("Pass 1/" + f"{n_passes}   Encoding prompt")
+            positive = encode_prompt(clip, prompt, None, False)
+            positives = [positive] * n_passes
+            bar.update_absolute(2 * n_passes * BLOCKS // 3)
+        del prompt_frames
+
+        initials = []
+        for index in range(n_passes):
+            prefix = f"Pass {index + 1}/{n_passes}   "
+            mm.throw_exception_if_processing_interrupted()
+            reference = references[index]
             if sampler == "hf8":
                 initial = reference.new_zeros(1, 24, t, h // 16, w // 16)
             elif use_upscaler:
@@ -437,7 +472,23 @@ def refine(
                 initial = upscale(reference, stages, upscaler)
             else:
                 initial = reference
-            bar.update_absolute(base + BLOCKS)
+            initials.append(initial)
+            if not ic:
+                references[index] = None
+            bar.update_absolute(round(prep_total * (2 + (index + 1) / n_passes) / 3))
+
+        patched = model.clone()
+        refinement = Refinement(patched, paths, sigmas, sharp, on_block, frames=length)
+        latents = []
+        for index in range(n_passes):
+            sample_base = prep_total + index * step_units
+            prefix = f"Pass {index + 1}/{n_passes}   "
+            mm.throw_exception_if_processing_interrupted()
+            reference = references[index]
+            initial = initials[index]
+            guide = guides[index]
+            positive = positives[index]
+            references[index] = initials[index] = guides[index] = positives[index] = None
             window_model = patched
             if motion_guidance:
                 # A native draft latent has no RGB reference. Use its enlarged latent directly.
@@ -453,8 +504,8 @@ def refine(
             stage(prefix + f"Sampling with {sampler}")
             samples = sample(window_model, refinement, positive, initial, reference if ic else None, seed)
             latents.append(samples.cpu())
-            del reference, initial, samples, window_model, guide
-            bar.update_absolute(base + units)
+            del reference, initial, samples, window_model, guide, positive
+            bar.update_absolute(sample_base + step_units)
 
         latent = {
             "samples": latents[0] if len(starts) == 1 else torch.cat(latents, dim=0),

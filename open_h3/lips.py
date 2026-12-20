@@ -79,29 +79,67 @@ def manual_mask(mask, size, feather):
     return alpha[0, 0]
 
 
-def composite(destination, source, alpha, transform):
-    """Sample only covered rows, with bounded scratch space even for a full-frame mask."""
+def _mask_bounds(alpha):
     mask = alpha.numpy()
     columns = np.flatnonzero(mask.any(axis=0))
     if not len(columns):
-        return
+        return None
     rows = np.flatnonzero(mask.any(axis=1))
-    left, right = int(columns[0]), int(columns[-1]) + 1
-    sh, sw = source.shape[:2]
+    return int(rows[0]), int(rows[-1]) + 1, int(columns[0]), int(columns[-1]) + 1
+
+
+def _roi_span(lo, hi, scale, offset, limit):
+    # Bicubic grid_sample (align_corners=False, padding_mode="border") reads taps
+    # in [floor(coord - 0.5) - 1, floor(coord - 0.5) + 2]. Keep a 2-pixel margin so
+    # interior taps never hit the crop boundary while image edges keep border padding.
+    c0 = (lo + 0.5 - offset) / scale
+    c1 = (hi - 0.5 - offset) / scale
+    start = max(0, min(limit - 1, math.floor(c0 - 0.5) - 2))
+    stop = min(limit, max(start + 1, math.ceil(c1 - 0.5) + 3))
+    return start, stop
+
+
+def _composite_plan(alpha, source_shape, transform):
+    bounds = _mask_bounds(alpha)
+    if bounds is None:
+        return None
+    top, bottom, left, right = bounds
+    sh, sw = source_shape
     sx, sy, tx, ty = transform
-    pixels = source[..., :3].detach().to(device="cpu", dtype=torch.float32)
-    xs = (torch.arange(left, right, dtype=torch.float32) + 0.5 - tx) * (2 / (sw * sx)) - 1
-    for start in range(int(rows[0]), int(rows[-1]) + 1, 256):
-        end = min(start + 256, int(rows[-1]) + 1)
+    identity = (sx, sy, tx, ty) == (1, 1, 0, 0)
+    strips = []
+    if identity:
+        for start in range(top, bottom, 256):
+            end = min(start + 256, bottom)
+            strips.append((start, end, None, None, None))
+        return left, right, None, strips
+    sx0, sx1 = _roi_span(left, right, sx, tx, sw)
+    xs = ((torch.arange(left, right, dtype=torch.float32) + 0.5 - tx) / sx - sx0) * (2 / (sx1 - sx0)) - 1
+    for start in range(top, bottom, 256):
+        end = min(start + 256, bottom)
+        sy0, sy1 = _roi_span(start, end, sy, ty, sh)
+        ys = ((torch.arange(start, end, dtype=torch.float32) + 0.5 - ty) / sy - sy0) * (2 / (sy1 - sy0)) - 1
+        grid = torch.stack(torch.meshgrid(xs, ys, indexing="xy"), dim=-1)[None]
+        strips.append((start, end, sy0, sy1, grid))
+    return left, right, (sx0, sx1), strips
+
+
+def composite(destination, source, alpha, transform, *, _plan=None):
+    """Sample only covered rows, with bounded scratch space even for a full-frame mask."""
+    plan = _composite_plan(alpha, source.shape[:2], transform) if _plan is None else _plan
+    if plan is None:
+        return
+    left, right, x_span, strips = plan
+    for start, end, sy0, sy1, grid in strips:
         region = (slice(start, end), slice(left, right))
-        if (sx, sy, tx, ty) == (1, 1, 0, 0):
-            patch = pixels[region]
+        if grid is None:
+            patch = source[start:end, left:right, :3].detach().to(device="cpu", dtype=torch.float32)
         else:
-            ys = (torch.arange(start, end, dtype=torch.float32) + 0.5 - ty) * (2 / (sh * sy)) - 1
-            grid = torch.stack(torch.meshgrid(xs, ys, indexing="xy"), dim=-1)[None]
+            sx0, sx1 = x_span
+            roi = source[sy0:sy1, sx0:sx1, :3].detach().to(device="cpu", dtype=torch.float32)
             patch = (
                 F.grid_sample(
-                    pixels.movedim(-1, 0)[None],
+                    roi.movedim(-1, 0)[None],
                     grid,
                     mode="bicubic",
                     padding_mode="border",
@@ -167,7 +205,15 @@ def protect(
         temp = Path(folder_paths.get_temp_directory())
         temp.mkdir(exist_ok=True, parents=True)
         frames = frame_buffer(count, w, h, temp)
-        fixed = manual_mask(mask[0], (w, h), feather) if mask is not None and len(mask) == 1 else None
+        fixed = fixed_preview = fixed_plan = None
+        if mask is not None and len(mask) == 1:
+            fixed = manual_mask(mask[0], (w, h), feather)
+            if strength != 1:
+                fixed = fixed * strength
+            fixed_preview = F.interpolate(
+                fixed[None, None], preview_size, mode="bilinear", align_corners=False
+            )[0, 0]
+            fixed_plan = _composite_plan(fixed, source.frames.shape[1:3], transform)
         for i, index in enumerate(indices):
             report(count * int(auto) + i)
             frames[i].copy_(result.frames[i, ..., :3])
@@ -175,17 +221,25 @@ def protect(
                 if not tracks[i]:
                     continue
                 alpha = mouth_mask(tracks[i], (w, h), transform, coverage, feather)
+                if strength != 1:
+                    alpha = alpha * strength
+                preview[i].copy_(
+                    F.interpolate(alpha[None, None], preview_size, mode="bilinear", align_corners=False)[0, 0]
+                )
+                composite(frames[i], source.frames[index], alpha, transform)
             elif fixed is not None:
-                alpha = fixed
+                preview[i].copy_(fixed_preview)
+                if fixed_plan is not None:
+                    composite(frames[i], source.frames[index], fixed, transform, _plan=fixed_plan)
             else:
                 slot = i if len(mask) == count else index
                 alpha = manual_mask(mask[slot], (w, h), feather)
-            if strength != 1:
-                alpha = alpha * strength
-            preview[i].copy_(
-                F.interpolate(alpha[None, None], preview_size, mode="bilinear", align_corners=False)[0, 0]
-            )
-            composite(frames[i], source.frames[index], alpha, transform)
+                if strength != 1:
+                    alpha = alpha * strength
+                preview[i].copy_(
+                    F.interpolate(alpha[None, None], preview_size, mode="bilinear", align_corners=False)[0, 0]
+                )
+                composite(frames[i], source.frames[index], alpha, transform)
     report(count * (2 if auto else 1))
     audio = result.audio if result.audio is not None else source.audio
     video = InputImpl.VideoFromComponents(

@@ -1,8 +1,9 @@
 """Map the released Diffusers factors onto ComfyUI's packed MiniMax H3 model."""
 
 import hashlib
+import uuid
 from contextlib import nullcontext
-from functools import partial
+from functools import lru_cache, partial
 from itertools import pairwise
 
 import torch
@@ -13,6 +14,75 @@ from .weights import FL_HASH, REF_HASH
 
 LARGE_PASS_TOKENS = 80_000
 BLOCKS = 50
+
+
+@lru_cache(maxsize=1)
+def _lora_classes():
+    from comfy.weight_adapter.base import WeightAdapterBase
+
+    class _FastLoRA(WeightAdapterBase):
+        """In-place LoRA application without allocating full-matrix temporaries."""
+
+        name = "open_h3_lora"
+
+        def __init__(self, loaded_keys, weights):
+            self.loaded_keys = loaded_keys
+            self.weights = weights
+
+        def calculate_weight(
+            self,
+            weight,
+            key,
+            strength,
+            strength_model,
+            offset,
+            function,
+            intermediate_dtype=torch.float32,
+            original_weight=None,
+        ):
+            if not strength:
+                return weight
+            up, down = self.weights
+            up = up.to(device=weight.device, dtype=weight.dtype)
+            down = down.to(device=weight.device, dtype=weight.dtype)
+            if up.ndim > 2:
+                up = up.flatten(start_dim=1)
+            if down.ndim > 2:
+                down = down.flatten(start_dim=1)
+            return weight.addmm_(up, down, alpha=strength)
+
+    class _SwappedFastLoRA(_FastLoRA):
+        """Single-transfer mlp.fc1 adapter swapping Diffusers [value, gate] to [gate, value]."""
+
+        name = "open_h3_lora_swapped"
+
+        def calculate_weight(
+            self,
+            weight,
+            key,
+            strength,
+            strength_model,
+            offset,
+            function,
+            intermediate_dtype=torch.float32,
+            original_weight=None,
+        ):
+            if not strength:
+                return weight
+            up, down = self.weights
+            up = up.to(device=weight.device, dtype=weight.dtype)
+            down = down.to(device=weight.device, dtype=weight.dtype)
+            half = weight.shape[0] // 2
+            weight[:half].addmm_(up[half:], down, alpha=strength)
+            weight[half:].addmm_(up[:half], down, alpha=strength)
+            return weight
+
+    return _FastLoRA, _SwappedFastLoRA
+
+
+def _file_signature(path):
+    info = path.stat()
+    return (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def check_base(model, ic):
@@ -51,8 +121,8 @@ def targets(root, rows):
     yield name.replace(".attn.to_out.0", ".attn.out_proj").replace(".ff.net.2", ".mlp.fc2"), slice(None), None
 
 
-def add_lora(model, file, rank, strength=1.0):
-    from comfy.weight_adapter.lora import LoRAAdapter
+def add_lora(model, file, rank, strength=1.0, *, skip_adaln=False):
+    fast_lora, swapped_lora = _lora_classes()
 
     patches = {}
     roots = [key.removesuffix(".lora_A.weight") for key in file.keys() if key.endswith(".lora_A.weight")]
@@ -60,10 +130,36 @@ def add_lora(model, file, rank, strength=1.0):
     if len(roots) != expected:
         raise ValueError(f"Unexpected adapter layout, need {expected} H3 LoRA pairs, found {len(roots)}.")
     for root in roots:
+        if skip_adaln and rank == 64 and root.endswith(".adaln_proj.linear"):
+            a_shape = file.get_slice(root + ".lora_A.weight").get_shape()
+            b_shape = file.get_slice(root + ".lora_B.weight").get_shape()
+            if a_shape[0] != rank or b_shape[1] != rank:
+                raise ValueError(f"Expected a rank-{rank} Open H3 adapter at {root}.")
+            weight = model.get_model_object(root + ".weight")
+            if a_shape[1] != weight.shape[1] or weight.shape[0] != b_shape[0]:
+                raise ValueError(f"Adapter shape mismatch for {root}.weight.")
+            continue
         a = file.get_tensor(root + ".lora_A.weight")
         b = file.get_tensor(root + ".lora_B.weight")
         if a.shape[0] != rank or b.shape[1] != rank:
             raise ValueError(f"Expected a rank-{rank} Open H3 adapter at {root}.")
+        if rank != 64 and root.endswith(".ff.net.0.proj"):
+            # Keep Diffusers [value, gate] as one zero-copy patch so lora_A transfers once per block.
+            mapped = (
+                "diffusion_model."
+                + root.removeprefix("transformer.")
+                .replace("transformer_blocks.", "blocks.")
+                .replace("token_refiner.refiner_blocks.", "token_refiner.blocks.")
+                .removesuffix("ff.net.0.proj")
+                + "mlp.fc1.weight"
+            )
+            weight = model.get_model_object(mapped)
+            if a.shape[1] != weight.shape[1] or weight.shape[0] != b.shape[0] or b.shape[0] % 2:
+                raise ValueError(f"Adapter shape mismatch for {mapped}.")
+            if mapped in patches:
+                raise ValueError(f"Overlapping H3 LoRA target {mapped}.")
+            patches[mapped] = swapped_lora(set(), (b, a))
+            continue
         for layer, subset, offset in targets(root, b.shape[0]) if rank != 64 else [(root, slice(None), None)]:
             name = layer + ".weight"
             weight = model.get_model_object(name)
@@ -77,7 +173,7 @@ def add_lora(model, file, rank, strength=1.0):
             key = (name, offset) if offset is not None else name
             if key in patches:
                 raise ValueError(f"Overlapping H3 LoRA target {key}.")
-            patches[key] = LoRAAdapter(set(), (up, a, None, None, None, None))
+            patches[key] = fast_lora(set(), (up, a))
     loaded = model.add_patches(patches, strength_patch=strength)
     if len(loaded) != len(patches):
         raise ValueError(f"ComfyUI only accepted {len(loaded)} of {len(patches)} H3 patches.")
@@ -98,22 +194,28 @@ def project_video(linear, rows, width, dtype, chunk_size=8192):
     return output
 
 
-def sharp_projections(path):
-    # Standard already contains the Sharp attention and MLP factors. Only the
-    # curve branches are needed. Collapse each 8 -> 64 -> 96768 pair once.
+def _collapse_sharp_projections(file, scale=1.0):
+    merged = "transformer.transformer_blocks.0.adaln_proj.linear.curve_A.weight" in file.keys()
+    result = torch.empty((BLOCKS, 96768, 8), dtype=torch.float32)
+    for i, block in enumerate(result):
+        prefix = (
+            f"transformer.transformer_blocks.{i}.adaln_proj.linear.curve"
+            if merged
+            else f"diffusion_model.blocks.{i}.adaln_proj.linear.lora"
+        )
+        a = file.get_tensor(prefix + "_A.weight").float()
+        if scale != 1.0:
+            a.mul_(scale)
+        b = file.get_tensor(prefix + "_B.weight").float()
+        torch.mm(b, a, out=block)
+    return result
+
+
+def sharp_projections(path, *, scale=1.0):
+    # Collapse each 8 -> 64 -> 96768 AdaLN curve branch once instead of patching
+    # 620 MB of rank-64 LoRA weights onto 8-column layers on every step.
     with safe_open(path, framework="pt") as file:
-        merged = "transformer.transformer_blocks.0.adaln_proj.linear.curve_A.weight" in file.keys()
-        result = torch.empty((BLOCKS, 96768, 8), dtype=torch.float32)
-        for i, block in enumerate(result):
-            prefix = (
-                f"transformer.transformer_blocks.{i}.adaln_proj.linear.curve"
-                if merged
-                else f"diffusion_model.blocks.{i}.adaln_proj.linear.lora"
-            )
-            a = file.get_tensor(prefix + "_A.weight")
-            b = file.get_tensor(prefix + "_B.weight")
-            torch.mm(b.float(), a.float(), out=block)
-        return result
+        return _collapse_sharp_projections(file, scale=scale)
 
 
 def pair_rows(pairs, sigmas):
@@ -143,6 +245,8 @@ def fit_silence(audio, frames):
 class Refinement:
     """Patcher-local AdaLN corrections + fixed encoded silence for every call."""
 
+    projections = None
+
     def __init__(self, model, paths, sigmas, sharp, on_block=None, frames=WINDOW):
         from comfy.patcher_extension import WrappersMP
 
@@ -151,6 +255,8 @@ class Refinement:
         self.ic = "ic" in paths
         self.large = False
         self.blocks = self.final = None
+        self.projections = None
+        base_uuid = getattr(model, "patches_uuid", None)
         with safe_open(paths["silence"], framework="pt") as file:
             audio = file.get_tensor("audio_latents").transpose(0, 1).unsqueeze(0).float()
             self.silence = fit_silence(audio, frames)
@@ -168,8 +274,11 @@ class Refinement:
                 add_lora(model, file, 256)
             if sharp:
                 # Ref2VA uses the exact native time curve used to train LMS.
+                # Collapse the 50 AdaLN curve branches (620 MB as rank-64 LoRA)
+                # into embed() instead of patching 8-column layers on every step.
                 with safe_open(paths["sharp"], framework="pt") as file:
-                    add_lora(model, file, 64, sharp)
+                    add_lora(model, file, 64, sharp, skip_adaln=True)
+                    self.projections = _collapse_sharp_projections(file, scale=sharp)
         else:
             data = paths["curve"].read_bytes()
             if hashlib.sha256(data).hexdigest() != REF_HASH:
@@ -179,6 +288,15 @@ class Refinement:
 
         with safe_open(paths["ic" if self.ic else "standard"], framework="pt") as file:
             add_lora(model, file, 384 if self.ic else 576)
+
+        if isinstance(base_uuid, uuid.UUID):
+            weight_keys = ("hyperflow", "ic", *(("sharp",) if sharp else ())) if self.ic else ("standard",)
+            signature = (
+                self.ic,
+                float(sharp) if self.ic else 0.0,
+                tuple(_file_signature(paths[k]) for k in weight_keys),
+            )
+            model.patches_uuid = uuid.uuid5(base_uuid, repr(signature))
 
         # Use ComfyUI object patches on the clone. No global hooks or changes
         # to the user's original checkpoint, even when a run is interrupted.
@@ -211,6 +329,7 @@ class Refinement:
 
             mm.soft_empty_cache()
         times = torch.as_tensor(unique_t, dtype=torch.float32)
+        result = self.original_embed(unique_t, device, dtype)
         if self.ic:
             # The native model includes the usual audio time in its unique
             # list even though no segment uses it once audio is pinned.
@@ -218,12 +337,16 @@ class Refinement:
             index = torch.where(
                 times >= 0.99999, self.rows[-1], torch.where(times >= 0.99899, self.rows[-2], self.rows[i])
             )
-            self.blocks = self.offsets.index_select(1, index).to(device)
+            blocks = self.offsets.index_select(1, index)
+            if self.projections is not None:
+                coords = result.detach().float().cpu()
+                blocks = (coords @ self.projections.transpose(1, 2)).add_(blocks)
+            self.blocks = blocks.to(device)
             self.final = self.head.index_select(0, index).to(device)
         else:
             coords = curve_at(self.table, times)
             self.blocks = (coords @ self.projections.transpose(1, 2)).to(device)
-        return self.original_embed(unique_t, device, dtype)
+        return result
 
     def project(self, linear, i, x):
         if i < BLOCKS and self.on_block:

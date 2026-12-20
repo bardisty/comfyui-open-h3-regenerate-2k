@@ -1,9 +1,10 @@
 import json
+import sys
 import unittest
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import torch
 
@@ -49,6 +50,39 @@ class ReleaseRecipes(unittest.TestCase):
         self.assertEqual(ref.embed([0.165, 0.4, 0.999, 1.0], "cpu", torch.float32), "native")
         self.assertEqual(ref.blocks.flatten().tolist(), [3, 3, 2, 1])
         self.assertEqual(ref.final.flatten().tolist(), [3, 3, 2, 1])
+
+    def test_ic_sharp_projections_fold_into_embed(self):
+        ref = object.__new__(adapters.Refinement)
+        ref.ic, ref.step, ref.large = True, 0, False
+        ref.rows = torch.tensor([2, 1, 0])
+        ref.offsets = torch.ones(1, 3, 4, dtype=torch.float16) * 0.5
+        ref.head = torch.zeros(3, 2, dtype=torch.float16)
+        ref.projections = torch.arange(12, dtype=torch.float32).view(1, 4, 3)
+        coords = torch.tensor([[1.0, 2.0, 3.0], [0.5, 0.0, -1.0]])
+        ref.original_embed = Mock(return_value=coords)
+        self.assertIs(ref.embed([0.2, 1.0], "cpu", torch.float32), coords)
+        expected = coords @ ref.projections.transpose(1, 2) + 0.5
+        torch.testing.assert_close(ref.blocks, expected)
+
+    def test_fast_lora_and_swapped_lora_match_matrix_multiply(self):
+        base_mod = SimpleNamespace(WeightAdapterBase=object)
+        adapters._lora_classes.cache_clear()
+        with patch.dict(sys.modules, {"comfy.weight_adapter.base": base_mod}):
+            fast_cls, swapped_cls = adapters._lora_classes()
+        adapters._lora_classes.cache_clear()
+        w = torch.randn(8, 5)
+        up = torch.randn(8, 3)
+        down = torch.randn(3, 5)
+        adapter = fast_cls(set(), (up, down))
+        rebuilt = type(adapter)(adapter.loaded_keys, adapter.weights)
+        got = rebuilt.calculate_weight(w.clone(), "k", 0.75, 1.0, None, lambda x: x)
+        torch.testing.assert_close(got, w + 0.75 * (up @ down))
+        torch.testing.assert_close(rebuilt.calculate_weight(w.clone(), "k", 0.0, 1.0, None, lambda x: x), w)
+        swap = swapped_cls(set(), (up, down))
+        rebuilt_swap = type(swap)(swap.loaded_keys, swap.weights)
+        got_swap = rebuilt_swap.calculate_weight(w.clone(), "k", 1.25, 1.0, None, lambda x: x)
+        expected_swap = w + 1.25 * (torch.cat([up[4:], up[:4]], dim=0) @ down)
+        torch.testing.assert_close(got_swap, expected_swap)
 
     def test_curve_interpolation_including_upper_endpoint(self):
         table = torch.tensor([[1.0, 3.0], [5.0, 9.0]])

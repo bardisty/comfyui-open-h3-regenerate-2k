@@ -183,11 +183,19 @@ def read_curve():
 
 
 def _hash_file(path, digest, progress, total):
+    if progress is None and hasattr(hashlib, "file_digest"):
+        with path.open("rb") as f:
+            hashlib.file_digest(f, lambda: digest)
+        return
+    buf = bytearray(16 << 20)
+    view = memoryview(buf)
+    done = 0
     with path.open("rb") as f:
-        while chunk := f.read(4 << 20):
-            digest.update(chunk)
+        while n := f.readinto(buf):
+            digest.update(view[:n])
+            done += n
             if progress:
-                progress(f.tell(), total)
+                progress(done, total)
 
 
 def remaining(key, path):

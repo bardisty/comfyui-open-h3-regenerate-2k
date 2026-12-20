@@ -4,7 +4,7 @@ from pathlib import Path
 
 import torch
 
-from .video import FPS, Draft, frame_buffer
+from .video import FPS, Draft, encode_video, frame_buffer
 
 
 def encode_guide(source, pixels, start, size, framing, vae):
@@ -12,13 +12,14 @@ def encode_guide(source, pixels, start, size, framing, vae):
     import folder_paths
 
     length = len(pixels)
+    real_frames = min(length, source.count - start)
     if framing == "center crop":
         # The draft has already been cropped. Avoid a different crop at the target ratio.
         source, start = Draft(pixels, FPS, length, None), 0
     temp = Path(folder_paths.get_temp_directory())
     temp.mkdir(exist_ok=True, parents=True)
     buffer = frame_buffer(length, *size, temp)
-    return vae.encode(source.window(start, size, length, preserve=True, out=buffer))
+    return encode_video(vae, source.window(start, size, length, preserve=True, out=buffer), real_frames)
 
 
 def temporal_filter(guide, strength):
@@ -47,6 +48,7 @@ class MotionGuide:
     def __init__(self, guide, strength):
         self.guide = guide.detach()
         self.filter = temporal_filter(self.guide, strength)
+        self._kernel = None
 
     def __call__(self, args):
         packed = args["denoised"]
@@ -56,7 +58,9 @@ class MotionGuide:
             raise ValueError("Expected ComfyUI's packed H3 video and audio prediction.")
         result = packed.clone()
         video = result[:, :, :n].view(len(packed), *guide.shape[1:])
-        kernel = self.filter.to(packed.device)
+        if self._kernel is None or self._kernel.device != packed.device:
+            self._kernel = self.filter.to(packed.device)
+        kernel = self._kernel
         # Bound extra GPU storage for 2K and 4K passes.
         for i in range(0, video.shape[1], 4):
             block = video[:, i : i + 4]

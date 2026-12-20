@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 
 import torch
 
-from open_h3 import pipeline, video, weights
-from open_h3.video import WINDOW, Draft, frame_buffer, stitch, window_count, window_starts
+from open_h3 import decode, pipeline, video, weights
+from open_h3.video import WINDOW, Draft, frame_buffer, stitch, window_count, window_range, window_starts
 
 
 class LongVideos(unittest.TestCase):
@@ -161,3 +161,182 @@ class LongVideos(unittest.TestCase):
             model.clone.assert_called_once()
             self.assertEqual(sorted(updates), updates)
             self.assertEqual(updates[-1], 3 * 5 * pipeline.BLOCKS)
+
+    def test_window_range_and_trimmed_stitch_match_full_stitch(self):
+        for count in (125, 150, 192, 240, 244, 245, 253, 360):
+            starts = window_starts(count)
+            passes = [torch.rand(WINDOW, 2, 2, 3) for _ in starts]
+            full = torch.full((count, 2, 2, 3), torch.nan)
+            end = 0
+            for start, frames in zip(starts, passes, strict=True):
+                end = stitch(full, frames, start, end)
+            trimmed = torch.full((count, 2, 2, 3), torch.nan)
+            end = 0
+            for i, (start, frames) in enumerate(zip(starts, passes, strict=True)):
+                lo, hi = window_range(starts, i, WINDOW, count)
+                end = stitch(
+                    trimmed, frames[lo:hi], start, end, frame_offset=lo, window_end=min(start + WINDOW, count)
+                )
+            self.assertEqual(end, count)
+            self.assertTrue(torch.equal(trimmed, full), count)
+
+    def test_standard_vae_encode_and_decode_slicing_exactness(self):
+        # Model ComfyUI's exact 17-frame causal chunking math on CPU.
+        class FakeStandardVAE:
+            def __init__(self):
+                self.first_stage_model = SimpleNamespace(
+                    noncausal=False,
+                    clip_length=17,
+                    token_drop=3,
+                    vae_ratio_t=4,
+                    tokens_chunk_size=5,
+                    token_overlap=2,
+                    frame_overlap=5,
+                )
+                self.encode_lengths = []
+                self.decode_tokens = []
+
+            def encode(self, pixels):
+                self.encode_lengths.append(len(pixels))
+                chunks = []
+                for i in range(-(-len(pixels) // 17)):
+                    part = pixels[i * 17 : (i + 1) * 17]
+                    if len(part) < 17:
+                        part = torch.cat([part, part[-1:].repeat(17 - len(part), 1, 1, 1)], dim=0)
+                    # Deterministic per-chunk 5-token summary.
+                    base = part.mean(dim=(1, 2, 3))
+                    toks = torch.stack([base[k * 3 : k * 3 + 5].mean() for k in range(5)])
+                    chunks.append(toks.view(1, 1, 5, 1, 1).expand(1, 24, 5, 2, 2).clone())
+                return torch.cat(chunks, dim=2)[:, :, :-3]
+
+            def decode(self, z):
+                self.decode_tokens.append(z.shape[2])
+                t = z.shape[2]
+                num_chunks = (t - 2) // 5
+                out = torch.empty((17 * num_chunks + 5, 32, 32, 3), dtype=torch.float32)
+                dec_overlap = None
+                pos = 0
+                for i in range(num_chunks):
+                    chunk_z = z[0, 0, i * 5 : i * 5 + 7, 0, 0]
+                    # 28 decoded frames from 7 tokens -> split into [3:20] (17f) and [23:28] (5f).
+                    raw = torch.linspace(0, 1, 28)[:, None, None, None] + chunk_z.mean()
+                    first = raw[3:20].expand(17, 32, 32, 3).clone()
+                    second = raw[23:28].expand(5, 32, 32, 3).clone()
+                    if dec_overlap is not None:
+                        w = torch.arange(5, dtype=torch.float32).view(5, 1, 1, 1) / 5
+                        first[:5] = dec_overlap * (1 - w) + first[:5] * w
+                    out[pos : pos + 17].copy_(first)
+                    pos += 17
+                    dec_overlap = second
+                out[pos : pos + 5].copy_(dec_overlap)
+                return out.unsqueeze(0)
+
+        vae = FakeStandardVAE()
+        for n_real in (1, 17, 24, 50, 68, 86, 90, 124):
+            frames = torch.linspace(0, 1, 124).view(124, 1, 1, 1).expand(124, 32, 32, 3).clone()
+            frames[n_real:] = frames[n_real - 1 : n_real]
+            expected = vae.encode(frames)
+            vae.encode_lengths.clear()
+            got = video.encode_video(vae, frames, n_real)
+            self.assertTrue(torch.equal(got, expected), n_real)
+            if n_real <= 86:
+                self.assertLess(vae.encode_lengths[0], 124, n_real)
+
+        with ExitStack() as stack:
+            root = stack.enter_context(tempfile.TemporaryDirectory())
+            mm = Mock()
+            modules = {
+                "comfy": SimpleNamespace(model_management=mm),
+                "comfy.model_management": mm,
+                "folder_paths": SimpleNamespace(get_temp_directory=lambda: root),
+                "comfy_api.latest": SimpleNamespace(
+                    InputImpl=SimpleNamespace(VideoFromComponents=lambda x: x),
+                    Types=SimpleNamespace(VideoComponents=SimpleNamespace),
+                ),
+            }
+            stack.enter_context(patch.dict(sys.modules, modules))
+            for count in (50, 90, 150, 253):
+                starts = window_starts(count)
+                z = torch.randn(len(starts), 24, 37, 2, 2)
+                latent = {
+                    "samples": z,
+                    "open_h3_window_starts": starts,
+                    "open_h3_frame_count": count,
+                    "open_h3_crop": [32, 32],
+                }
+                vae.decode_tokens.clear()
+                _, got = decode.decode(latent, vae)
+                self.assertTrue(any(tok < 37 for tok in vae.decode_tokens), count)
+                with patch.object(decode, "is_standard_h3_vae", return_value=False):
+                    _, expected = decode.decode(latent, vae)
+                self.assertTrue(torch.equal(got, expected), count)
+
+    def test_stage_batched_multi_window_order(self):
+        events = []
+        with ExitStack() as stack:
+            root = stack.enter_context(tempfile.TemporaryDirectory())
+            mm = Mock()
+            modules = {
+                "comfy": SimpleNamespace(model_management=mm),
+                "comfy.model_management": mm,
+                "comfy.utils": SimpleNamespace(ProgressBar=lambda total: Mock(total=total)),
+                "folder_paths": SimpleNamespace(
+                    get_temp_directory=lambda: root,
+                    get_folder_paths=lambda _: [],
+                    get_filename_list=lambda _: [],
+                ),
+            }
+            stack.enter_context(patch.dict(sys.modules, modules))
+            stack.enter_context(patch.dict(pipeline.TARGETS, {"test": (64, 32, 32)}))
+            stack.enter_context(patch.object(pipeline, "plan", return_value=((32, 32), [(64, 32)], 32)))
+            stack.enter_context(
+                patch.object(weights, "plan_install", return_value=({"upscaler": "test"}, {}))
+            )
+            for name in ("check_base", "check_vae", "load_upscaler", "Refinement"):
+                stack.enter_context(patch.object(pipeline, name))
+            vae = Mock()
+            vae.encode.side_effect = lambda x: (events.append("encode"), torch.zeros(1, 24, 37, 2, 2))[1]
+            stack.enter_context(
+                patch.object(pipeline, "encode_prompt", side_effect=lambda *a, **kw: events.append("prompt"))
+            )
+            stack.enter_context(
+                patch.object(
+                    pipeline,
+                    "upscale",
+                    side_effect=lambda *a: (events.append("upscale"), torch.zeros(1, 24, 37, 2, 4))[1],
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    pipeline,
+                    "sample",
+                    side_effect=lambda *a: (events.append("sample"), torch.zeros(1, 24, 37, 2, 4))[1],
+                )
+            )
+            source = torch.zeros(240, 32, 64, 3)
+            pipeline.refine(
+                source, Mock(), Mock(), vae, "road", "test", "auto", "up3", 1, False, long_video="windows"
+            )
+        self.assertEqual(
+            events, ["encode", "encode", "prompt", "prompt", "upscale", "upscale", "sample", "sample"]
+        )
+
+    def test_draft_window_low_fps_dedup_matches_naive(self):
+        frames = torch.rand(10, 12, 16, 3) * 1.2 - 0.1
+        src = SimpleNamespace(
+            get_components=lambda: SimpleNamespace(images=frames, audio=None, frame_rate=Fraction(12))
+        )
+        draft = Draft.read(src, False)
+        got = draft.window(0, (8, 6), 20, preserve=True)
+        expected = (
+            torch.nn.functional.interpolate(
+                frames[[i // 2 for i in range(20)]].movedim(-1, 1),
+                (6, 8),
+                mode="bilinear",
+                align_corners=False,
+                antialias=True,
+            )
+            .movedim(1, -1)
+            .clamp(0, 1)
+        )
+        torch.testing.assert_close(got, expected)
