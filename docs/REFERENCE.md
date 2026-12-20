@@ -172,6 +172,8 @@ The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-re
 
 The browser tests open each standalone example on the classic canvas and Nodes 2.0. They check saved settings, connections and the exact URLs behind **Download All** with an empty model directory and with a nested INT8 encoder filename. They intercept the downloads before any weights transfer. The three H3 Pro examples get schema and model link checks only.
 
+If a change affects how the Standard workflow looks, start a ComfyUI with this version of the pack and run `python .github/comfyui-compat/screenshot.py` to retake the README screenshot. It needs Playwright and Chrome. Set `COMFYUI_URL` if ComfyUI isn't on port 8188. The script doesn't need models and doesn't queue or save anything in ComfyUI.
+
 ### Releases
 
 For a release PR, set the version in `pyproject.toml` and add a matching `## X.Y.Z` section at the top of the [changelog](../CHANGELOG.md). The first paragraph appears on the Comfy Registry. Keep it to 500 characters of plain text.
