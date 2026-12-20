@@ -167,3 +167,9 @@ Run `python -m unittest discover -s tests -v` with PyTorch, NumPy and safetensor
 [CI](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/ci.yml) runs the tests on Python 3.10 and 3.13, checks formatting with Ruff and validates the files that ship in the registry package.
 
 The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/comfyui-compat.yml) runs on pull requests, pushes to `main` and daily when versions change. It tests the minimum and latest ComfyUI releases with their bundled frontends, plus the newest frontend on the latest release. It checks node registration, runs model setup in `check` mode and sends the hummingbird clip through Preflight for both refiners. It also opens the standalone examples on the classic canvas and Nodes 2.0 to check saved settings and connections. The three H3 Pro examples get schema checks only.
+
+### Releases
+
+For a release PR, set the version in `pyproject.toml` and add a matching `## X.Y.Z` section at the top of the [changelog](../CHANGELOG.md). The first paragraph appears on the Comfy Registry. Keep it to 500 characters of plain text.
+
+Merging a new version section into `main` runs the checks again. After they pass, CI publishes the package with the `REGISTRY_ACCESS_TOKEN` Actions secret and creates the GitHub release from the same commit. Edits to existing notes and manual compatibility runs skip publishing. If the registry upload succeeds but the GitHub release fails, rerun the original workflow. It checks for the published version before uploading.
