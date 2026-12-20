@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1
+
+Security and reliability fixes for Preflight, saved checkpoints and model downloads. Update before opening videos or workflows from people you don't know.
+
+- **Open H3 Preflight** no longer runs out of memory on a tiny video with a damaged or crafted frame rate. It reports the estimated passes and disk space as usual.
+- **Load Open H3 Checkpoint** accepts only the name of a saved checkpoint. On Windows, a crafted workflow could pass a network path and make ComfyUI contact that server.
+- Model downloads stop as soon as they exceed the expected size, and the partial file is deleted.
+
+[Installation and examples](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/tree/v0.1.1#installation) | [All changes](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/compare/v0.1.0...v0.1.1)
+
 ## 0.1.0
 
 Refine an existing video up to 4K with FL2VA or Ref2VA IC. Check the clip and available disk space before rendering, keep the original framing and soundtrack, and recover a saved render if decoding fails.
