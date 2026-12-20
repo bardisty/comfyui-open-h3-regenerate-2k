@@ -9,3 +9,15 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+  # Tools that can read the registry token. Wait a week so a bad release has time to be pulled.
+  - package-ecosystem: pip
+    directory: /.github/publish
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      publish-tools:
+        patterns: ["*"]

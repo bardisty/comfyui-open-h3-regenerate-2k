@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import torch
 
 from open_h3 import pipeline, video, weights
-from open_h3.video import WINDOW, Draft, frame_buffer, stitch, window_starts
+from open_h3.video import WINDOW, Draft, frame_buffer, stitch, window_count, window_starts
 
 
 class LongVideos(unittest.TestCase):
@@ -24,9 +24,14 @@ class LongVideos(unittest.TestCase):
         self.assertEqual(window_starts(360), [0, 118, 236])
         for count in range(125, 2000):
             starts = window_starts(count)
+            self.assertEqual(len(starts), window_count(count))
             self.assertEqual(starts[0], 0)
             self.assertEqual(starts[-1] + WINDOW, count)
             self.assertTrue(all(0 < b - a <= 120 for a, b in pairwise(starts)))
+
+    def test_pass_count_needs_no_list(self):
+        self.assertEqual([window_count(n) for n in (1, 124, 125, 244, 245)], [1, 1, 2, 2, 3])
+        self.assertEqual(window_count(124 + 120 * 10**12), 10**12 + 1)
 
     def test_global_frame_clock_and_audio(self):
         for rate, n in [(Fraction(30), 316), (Fraction(30000, 1001), 1179), (Fraction(15), 160)]:

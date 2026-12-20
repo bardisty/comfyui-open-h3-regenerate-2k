@@ -63,6 +63,24 @@ class Weights(unittest.TestCase):
         self.assertEqual(network.call_args.args[0].headers["Range"], "bytes=3-")
         self.assertEqual(self.path.read_bytes(), b"abc123")
 
+    @patch.object(weights, "urlopen")
+    def test_oversized_download_stops_and_is_removed(self, network):
+        partial = self.path.with_suffix(".safetensors.part")
+        self.path.parent.mkdir()
+        for start in (b"", b"abc"):
+            with self.subTest(resumed=bool(start)):
+                partial.write_bytes(start)
+                response = Mock(status=206 if start else 200, headers={"Content-Range": "bytes 3-5/6"})
+                response.__enter__ = lambda r: r
+                response.__exit__ = lambda *_: None
+                response.read = Mock(side_effect=[b"xxxx"] * 20 + [b""])
+                network.return_value = response
+                with self.assertRaisesRegex(ValueError, "larger than expected"):
+                    weights.resolve(["test"], self.roots, True)
+                self.assertLessEqual(response.read.call_count, 2)
+                self.assertFalse(partial.exists())
+                self.assertFalse(self.path.exists())
+
     def test_full_install_shares_files(self):
         both = weights.model_keys("both", "nvfp4")
         self.assertEqual(len(both), len(set(both)))

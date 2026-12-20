@@ -247,9 +247,15 @@ def download(key, path, progress=None):
                 while chunk := response.read(4 << 20):
                     digest.update(chunk)
                     out.write(chunk)
+                    if out.tell() > asset.size:
+                        break
                     if progress:
                         progress(out.tell(), asset.size)
-    if part.stat().st_size != asset.size:
+    size = part.stat().st_size
+    if size > asset.size:
+        part.unlink()
+        raise ValueError(f"{asset.name} is larger than expected. Retry the download.")
+    if size != asset.size:
         raise OSError(f"Incomplete download of {asset.name}. Retry to resume.")
     if digest.hexdigest() != asset.sha256:
         part.unlink()

@@ -86,8 +86,10 @@ def save(latent):
 
 def load(name):
     root = directory().resolve()
-    path = (root / name).resolve()
-    if path.parent != root or name != path.name or path.suffix != ".safetensors" or not path.is_file():
+    # Reject paths before resolve(). On Windows, resolving a UNC name contacts its server.
+    plain = Path(name).name == name and Path(name).suffix == ".safetensors"
+    path = (root / name).resolve() if plain else None
+    if path is None or path.parent != root or name != path.name or not path.is_file():
         raise ValueError(
             "Select a saved Open H3 checkpoint. Refresh ComfyUI's node definitions after saving."
         )

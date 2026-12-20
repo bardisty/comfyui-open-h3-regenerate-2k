@@ -145,6 +145,31 @@ class Recovery(unittest.TestCase):
                 checkpoints.save({**self.latent, key: value})
         self.assertFalse(checkpoints.filenames())
 
+    def test_checkpoint_paths_are_rejected_before_resolving(self):
+        names = (
+            "//host/share/x.safetensors",
+            "../x.safetensors",
+            "/x.safetensors",
+            "a/b.safetensors",
+            "x.txt",
+        )
+        if sys.platform == "win32":
+            names += (r"\\host\share\x.safetensors", "C:x.safetensors")
+        for name in names:
+            seen = []
+
+            def record(path, seen=seen):
+                seen.append(path)
+                return path
+
+            with (
+                self.subTest(name=name),
+                patch.object(Path, "resolve", record),
+                self.assertRaisesRegex(ValueError, "Select a saved"),
+            ):
+                checkpoints.load(name)
+            self.assertEqual(seen, [checkpoints.directory()])
+
     def test_recover_full_frame_with_audio_and_overlaps(self):
         # Mark the two outer columns that a legacy center crop removes.
         image = torch.zeros(1, 124, 64, 32, 3)
