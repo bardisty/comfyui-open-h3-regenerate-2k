@@ -1,7 +1,7 @@
 [project]
 name = "open-h3-regenerate-2k"
 version = "0.1.1"
-description = "Native ComfyUI video refinement with Open-H3-Regenerate-2K and Open-H3-Regenerate-2K-IC."
+description = "Local video refinement for ComfyUI. Upscale existing video to 768p, 1080p, 2K or 4K. Keep the original framing and audio while controlling how much detail Open H3 redraws."
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = ["safetensors>=0.4"]

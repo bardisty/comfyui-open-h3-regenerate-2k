@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Open H3 Regenerate 2K</title>
+  <rect width="32" height="32" rx="7" fill="#03151e"/>
+  <g id="hummingbird">
+    <path fill="#0dc5b8" d="M11 19Q16 22 20 21L24 28Q15 25 11 19Z"/>
+    <path fill="#fff6de" d="M9.25 17.6L11.5 17L11 18.5Q14.5 21 19 21L20.5 24Q11 21.5 9.25 17.6Z"/>
+    <path fill="#ff743b" d="M6 11.5L15 12.5Q12.5 15 11.5 17L9.25 17.6Q8 13 6 11.5Z"/>
+    <path fill="#52f8d7" d="M2 7L7.5 8.5Q12 4.5 15 12.5L6 11.5Z"/>
+    <circle cx="10.5" cy="9.5" r="1.5" fill="#03151e"/>
+    <path fill="#0dc5b8" d="M13 18Q16 11 29 4Q27 12 20 15.5L27 13Q22 21 13 18Z"/>
+    <path fill="#52f8d7" d="M13 18Q16 11 29 4Q26 12 13 18Z"/>
+  </g>
+</svg>

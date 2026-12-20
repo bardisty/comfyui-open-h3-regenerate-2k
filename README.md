@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/images/banner.png" alt="Open H3 Regenerate 2K" width="840"></h1>
+<h1 align="center"><img src="docs/images/banner.png" alt="Open H3 Regenerate 2K — Local video refinement for ComfyUI" width="840"></h1>
 
 <p align="center">
   <a href="#installation">Installation</a> &nbsp; | &nbsp;
@@ -8,9 +8,9 @@
   <a href="BENCHMARKS.md">Benchmarks</a>
 </p>
 
-Upscale an existing video to **768p, 1080p, 2K or 4K** in ComfyUI with [NVIDIA's Open H3](https://nvlabs.github.io/Sana/Open-H3-Regenerate-2K/). Start with camera footage or a video from any generation model. Open H3 redraws detail, so check faces, text and small objects for changes.
+**Upscale existing video to 768p, 1080p, 2K or 4K** with [NVIDIA's Open H3](https://nvlabs.github.io/Sana/Open-H3-Regenerate-2K/). Start with camera footage or AI-generated video. Both starter workflows run locally in ComfyUI, keep the full frame and original audio, and export at **24 fps**.
 
-Processing runs locally. Both starter workflows keep the whole frame and original soundtrack. Output is **24 fps**.
+[Choose how much detail Open H3 redraws](#how-much-should-the-model-redraw). Check faces, text and small objects for changes.
 
 <p align="center">
   <a href="docs/images/hummingbird-fl2va-detail.png"><img src="docs/images/hummingbird-fl2va.webp" width="840" alt="A hummingbird turns its head. The 576p draft is on the left. The 2K FL2VA render on the right shows finer feathers and trees reflected in the eye."></a>
@@ -119,6 +119,10 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 **Checking a longer clip first?** Open [Open H3 Preflight](example_workflows/Open%20H3%20Preflight.json), select your video and match the intended sampler and settings. Queue it to [check the clip and estimate disk space](docs/REFERENCE.md#preflight) without loading models. The report also shows output dimensions, frame count and estimated passes. The `auto` pass count can change with available memory.
 
 ## Hummingbird demos
+
+<p align="center">
+  <a href="docs/images/hummingbird-split.png"><img src="docs/images/hummingbird-split.png" width="840" alt="One frame split through the hummingbird’s crown and throat. The 576p draft is on the left and the three-step 2K FL2VA render is on the right."></a>
+</p>
 
 These workflows use [MiniMax H3 Pro](https://github.com/bardisty/comfyui-minimax-h3-pro) for Fast Sampling. Install it and [download the matching model](#model-downloads). Each workflow loads the bundled clip and prompt directly. The measured runs below used the NVFP4 encoder.
 

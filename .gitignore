@@ -3,6 +3,8 @@ __pycache__/
 .ruff_cache/
 .venv/
 *.py[cod]
+*.local.*
+*.local/
 *.safetensors
 *.part
 *.bin
