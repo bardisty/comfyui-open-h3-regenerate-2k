@@ -1,0 +1,296 @@
+{
+  "id": "b480f12e-4322-4f85-943d-920537fc2f37",
+  "revision": 0,
+  "last_node_id": 5,
+  "last_link_id": 2,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadVideo",
+      "pos": [
+        35,
+        100
+      ],
+      "size": [
+        400,
+        330
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "file",
+          "type": "COMBO",
+          "widget": {
+            "name": "file"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadVideo"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "file": ""
+      }
+    },
+    {
+      "id": 2,
+      "type": "OpenH3Preflight",
+      "pos": [
+        515,
+        100
+      ],
+      "size": [
+        440,
+        405
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "draft",
+          "type": "VIDEO,IMAGE",
+          "link": 1
+        },
+        {
+          "name": "sampler",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler"
+          },
+          "link": null
+        },
+        {
+          "name": "resolution",
+          "type": "COMBO",
+          "widget": {
+            "name": "resolution"
+          },
+          "link": null
+        },
+        {
+          "name": "encoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "encoder"
+          },
+          "link": null
+        },
+        {
+          "name": "framing",
+          "type": "COMBO",
+          "widget": {
+            "name": "framing"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "draft_size",
+          "type": "COMBO",
+          "widget": {
+            "name": "draft_size"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "long_video",
+          "type": "COMBO",
+          "widget": {
+            "name": "long_video"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "decoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "decoder"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "start_sigma",
+          "type": "FLOAT",
+          "widget": {
+            "name": "start_sigma"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "sharp",
+          "type": "FLOAT",
+          "widget": {
+            "name": "sharp"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "motion_guidance",
+          "type": "FLOAT",
+          "widget": {
+            "name": "motion_guidance"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3Preflight",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "3 steps",
+        "768p",
+        "nvfp4",
+        "preserve",
+        "auto",
+        "auto",
+        "standard",
+        0.0,
+        1.0,
+        0.0
+      ],
+      "widgets_values_named": {
+        "sampler": "3 steps",
+        "resolution": "768p",
+        "encoder": "nvfp4",
+        "framing": "preserve",
+        "draft_size": "auto",
+        "long_video": "auto",
+        "decoder": "standard",
+        "start_sigma": 0.0,
+        "sharp": 1.0,
+        "motion_guidance": 0.0
+      }
+    },
+    {
+      "id": 3,
+      "type": "PreviewAny",
+      "pos": [
+        1040,
+        100
+      ],
+      "size": [
+        740,
+        560
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "widgets_values_named": {},
+      "title": "Preflight report"
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [
+        35,
+        510
+      ],
+      "size": [
+        435,
+        270
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "### Check a clip before rendering\n\nSelect a clip in Load Video. Match your render settings. Use 2 or 3 steps for FL2VA, or up3, up4 or hf8 for Ref2VA IC.\n\nQueue to check frames, audio and RGB conversion. The report estimates output size, passes and space per drive for downloads and temporary frames. No models are loaded or downloaded."
+      ],
+      "widgets_values_named": {
+        "text": "### Check a clip before rendering\n\nSelect a clip in Load Video. Match your render settings. Use 2 or 3 steps for FL2VA, or up3, up4 or hf8 for Ref2VA IC.\n\nQueue to check frames, audio and RGB conversion. The report estimates output size, passes and space per drive for downloads and temporary frames. No models are loaded or downloaded."
+      },
+      "title": "Quick start",
+      "color": "#263238",
+      "bgcolor": "#31414a"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "VIDEO"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      0,
+      "STRING"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.78,
+      "offset": [
+        20,
+        25
+      ]
+    }
+  },
+  "version": 0.4
+}

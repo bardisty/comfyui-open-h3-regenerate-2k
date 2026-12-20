@@ -1,0 +1,491 @@
+{
+  "id": "74965a76-bf16-56e0-b611-3b715db6bf5d",
+  "revision": 0,
+  "last_node_id": 5,
+  "last_link_id": 5,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadVideo",
+      "pos": [
+        50,
+        95
+      ],
+      "size": [
+        480,
+        330
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "file",
+          "type": "COMBO",
+          "widget": {
+            "name": "file"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadVideo"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "file": ""
+      }
+    },
+    {
+      "id": 2,
+      "type": "OpenH3Loader",
+      "pos": [
+        50,
+        505
+      ],
+      "size": [
+        480,
+        114
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "base",
+          "type": "COMBO",
+          "widget": {
+            "name": "base"
+          },
+          "link": null
+        },
+        {
+          "name": "text_encoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "text_encoder"
+          },
+          "link": null
+        },
+        {
+          "name": "video_vae",
+          "type": "COMBO",
+          "widget": {
+            "name": "video_vae"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            3
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            4
+          ],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3Loader",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax_h3_video_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "base": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "text_encoder": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "video_vae": "minimax_h3_video_vae_fp16.safetensors"
+      }
+    },
+    {
+      "id": 3,
+      "type": "OpenH3RegenerateIC",
+      "pos": [
+        640,
+        95
+      ],
+      "size": [
+        465,
+        585
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "showAdvanced": true,
+      "inputs": [
+        {
+          "name": "draft",
+          "type": "VIDEO,IMAGE",
+          "link": 1
+        },
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 3
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 4
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": null
+        },
+        {
+          "name": "resolution",
+          "type": "COMBO",
+          "widget": {
+            "name": "resolution"
+          },
+          "link": null
+        },
+        {
+          "name": "sampler",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler"
+          },
+          "link": null
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "name": "draft_size",
+          "type": "COMBO",
+          "widget": {
+            "name": "draft_size"
+          },
+          "link": null
+        },
+        {
+          "name": "sharp",
+          "type": "FLOAT",
+          "widget": {
+            "name": "sharp"
+          },
+          "link": null
+        },
+        {
+          "name": "download_missing",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "download_missing"
+          },
+          "link": null
+        },
+        {
+          "name": "long_video",
+          "type": "COMBO",
+          "widget": {
+            "name": "long_video"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "checkpoint",
+          "type": "COMBO",
+          "widget": {
+            "name": "checkpoint"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "decoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "decoder"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "framing",
+          "type": "COMBO",
+          "widget": {
+            "name": "framing"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "motion_guidance",
+          "type": "FLOAT",
+          "widget": {
+            "name": "motion_guidance"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "links": null,
+          "slot_index": 1
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": null,
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3RegenerateIC",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "",
+        "768p",
+        "up3",
+        42,
+        "fixed",
+        "auto",
+        1,
+        false,
+        "auto",
+        "on failure",
+        "standard",
+        "preserve",
+        0.7
+      ],
+      "widgets_values_named": {
+        "prompt": "",
+        "resolution": "768p",
+        "sampler": "up3",
+        "seed": 42,
+        "control_after_generate": "fixed",
+        "draft_size": "auto",
+        "sharp": 1,
+        "download_missing": false,
+        "long_video": "auto",
+        "checkpoint": "on failure",
+        "decoder": "standard",
+        "framing": "preserve",
+        "motion_guidance": 0.7
+      }
+    },
+    {
+      "id": 4,
+      "type": "SaveVideo",
+      "pos": [
+        1220,
+        95
+      ],
+      "size": [
+        465,
+        345
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 5
+        },
+        {
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "name": "format",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "name": "format.codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec"
+          },
+          "link": null
+        },
+        {
+          "name": "codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/open_h3_motion_ic",
+        "auto",
+        "auto",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "video/open_h3_motion_ic",
+        "format": "auto",
+        "format.codec": "auto",
+        "codec": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [
+        640,
+        750
+      ],
+      "size": [
+        705,
+        265
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "### Experimental motion guidance\n\nChoose a draft with at least 113 frames at 24 fps. Paste the original scene prompt, or leave it blank. This example starts at 768p. Switch to 2K for the final render.\n\n**Motion guidance** uses a second VAE encode at the output size to guide changes over time. It applies to the whole scene. It cannot infer speech from audio.\n\nCompare **0** with **0.7** using the same seed. Reduce guidance if you see trails, softer detail or changes in expressions. Allow extra encoding time and temporary disk space for large clips."
+      ],
+      "widgets_values_named": {
+        "text": "### Experimental motion guidance\n\nChoose a draft with at least 113 frames at 24 fps. Paste the original scene prompt, or leave it blank. This example starts at 768p. Switch to 2K for the final render.\n\n**Motion guidance** uses a second VAE encode at the output size to guide changes over time. It applies to the whole scene. It cannot infer speech from audio.\n\nCompare **0** with **0.7** using the same seed. Reduce guidance if you see trails, softer detail or changes in expressions. Allow extra encoding time and temporary disk space for large clips."
+      },
+      "title": "Quick start",
+      "color": "#263238",
+      "bgcolor": "#31414a"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      3,
+      0,
+      "VIDEO"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      1,
+      "MODEL"
+    ],
+    [
+      3,
+      2,
+      1,
+      3,
+      2,
+      "CLIP"
+    ],
+    [
+      4,
+      2,
+      2,
+      3,
+      3,
+      "VAE"
+    ],
+    [
+      5,
+      3,
+      0,
+      4,
+      0,
+      "VIDEO"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.78,
+      "offset": [
+        20,
+        25
+      ]
+    }
+  },
+  "version": 0.4
+}

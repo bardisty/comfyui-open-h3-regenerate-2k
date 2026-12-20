@@ -1,0 +1,27 @@
+[project]
+name = "open-h3-regenerate-2k"
+version = "0.1.0"
+description = "Native ComfyUI video refinement with Open-H3-Regenerate-2K and Open-H3-Regenerate-2K-IC."
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = ["safetensors>=0.4"]
+
+[project.optional-dependencies]
+tracking = ["opencv-python-headless>=4.8"]
+
+[project.urls]
+Repository = "https://github.com/bardisty/comfyui-open-h3-regenerate-2k"
+
+[tool.comfy]
+PublisherId = "bardisty"
+DisplayName = "Open H3 Regenerate 2K"
+Icon = "https://raw.githubusercontent.com/bardisty/comfyui-open-h3-regenerate-2k/main/docs/images/icon.png"
+Banner = "https://raw.githubusercontent.com/bardisty/comfyui-open-h3-regenerate-2k/main/docs/images/banner.png"
+requires-comfyui = ">=0.49.3"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

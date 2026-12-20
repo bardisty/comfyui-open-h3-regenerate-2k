@@ -1,0 +1,163 @@
+"""Run model-free checks against an isolated ComfyUI installation on CPU."""
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")
+EXAMPLES = Path(__file__).resolve().parents[2] / "example_workflows"
+EXTERNAL = {"MiniMaxH3ProFastSampling", "MarkdownNote"}
+
+
+def request(path, body=None):
+    payload = json.dumps(body).encode() if body else None
+    req = urllib.request.Request(URL + path, payload, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(exc.read().decode(errors="replace")) from exc
+
+
+def wait_for_server():
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            return request("/object_info")
+        except urllib.error.URLError:
+            time.sleep(2)
+    raise TimeoutError("ComfyUI did not start. Check server.log.")
+
+
+def check_schemas(info, graphs):
+    expected = {"OpenH3PreserveLipSync"}  # Deprecated, still needed by saved workflows.
+    for name, graph in graphs.items():
+        for node in graph["nodes"]:
+            kind = node["type"]
+            if kind in EXTERNAL:
+                continue
+            assert kind in info, (name, kind)
+            if not kind.startswith("OpenH3"):
+                continue
+            expected.add(kind)
+            schema = info[kind]["input"]
+            known = set(schema.get("required", {})) | set(schema.get("optional", {}))
+            supplied = set(node["widgets_values_named"]) | {i["name"] for i in node["inputs"]}
+            assert not supplied - known - {"control_after_generate"}, (name, kind, supplied - known)
+            assert not set(schema.get("required", {})) - supplied, (name, kind, "missing inputs")
+    assert expected == {k for k in info if k.startswith("OpenH3")}, expected
+    print(f"Registered all {len(expected)} nodes and checked {len(graphs)} example schemas.")
+
+
+def check_reports():
+    # Only check local files. Neither prompt path downloads or loads a model.
+    setup = {"variant": "both", "encoder": "nvfp4", "fast_decoder": False, "action": "check"}
+    prompt = {
+        "1": {"class_type": "OpenH3DownloadModels", "inputs": setup},
+        "2": {"class_type": "OpenH3ExampleVideo", "inputs": {}},
+    }
+    for node, sampler in [("3", "3 steps"), ("4", "up4")]:
+        prompt[node] = {
+            "class_type": "OpenH3Preflight",
+            "inputs": {
+                "draft": ["2", 0],
+                "sampler": sampler,
+                "resolution": "768p",
+                "encoder": "nvfp4",
+                "framing": "preserve",
+            },
+        }
+    queued = request("/prompt", {"prompt": prompt})
+    assert not queued.get("node_errors"), queued
+    pid = queued["prompt_id"]
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        entry = request(f"/history/{pid}").get(pid)
+        if entry:
+            assert entry["status"]["status_str"] == "success", entry["status"]
+            break
+        time.sleep(1)
+    else:
+        raise TimeoutError(f"ComfyUI did not finish prompt {pid}")
+    reports = {node: entry["outputs"][node]["text"][0] for node in ("1", "3", "4")}
+    assert "files missing" in reports["1"], reports["1"]
+    for node, model in [("3", "FL2VA"), ("4", "Ref2VA IC")]:
+        report = reports[node]
+        assert report.startswith(model) and "1344 x 756   120 frames at 24 fps" in report, report
+        assert "Estimated passes   1 " in report, report
+        print(report)
+
+
+def check_canvas(browser, graphs, vue_nodes):
+    page = browser.new_page()
+
+    def settings(route):
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        response = route.fetch()
+        values = response.json()
+        values["Comfy.TutorialCompleted"] = True
+        values["Comfy.VueNodes.Enabled"] = vue_nodes
+        values["Comfy.Notification.ShowVersionUpdates"] = False
+        route.fulfill(response=response, json=values)
+
+    page.route("**/api/settings", settings)
+    try:
+        page.goto(URL)
+        page.wait_for_function(
+            "() => window.app?.rootGraph && window.LiteGraph?.registered_node_types?.OpenH3Loader",
+            timeout=120000,
+        )
+        for name, graph in graphs.items():
+            # These three graphs require a separate node pack. Their Open H3 inputs are checked above.
+            if any(n["type"] == "MiniMaxH3ProFastSampling" for n in graph["nodes"]):
+                continue
+            result = page.evaluate(
+                """async ([data, name]) => {
+                    const {app} = window;
+                    await app.loadGraphData(data, true, true, name);
+                    return app.rootGraph.nodes.filter(n => n.type.startsWith("OpenH3")).map(n => ({
+                        type: n.type,
+                        widgets: Object.fromEntries(n.widgets.map(w => [w.name, w.value])),
+                        links: n.inputs.filter(i => i.link != null).map(i => i.name)
+                    }));
+                }""",
+                [graph, name],
+            )
+            expected = {n["type"]: n for n in graph["nodes"] if n["type"].startswith("OpenH3")}
+            assert {n["type"] for n in result} == set(expected), name
+            for node in result:
+                saved = expected[node["type"]]
+                assert node["links"] == [i["name"] for i in saved["inputs"] if i["link"] is not None], name
+                for key, value in saved["widgets_values_named"].items():
+                    actual = node["widgets"].get(key)
+                    assert actual == value, (name, node["type"], key, value, actual)
+            print(f"Loaded {name}, Vue nodes = {vue_nodes}")
+    except Exception:
+        page.screenshot(path="canvas.png")
+        raise
+    finally:
+        page.close()
+
+
+def main():
+    graphs = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(EXAMPLES.glob("*.json"))}
+    check_schemas(wait_for_server(), graphs)
+    check_reports()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel=os.getenv("CHROME_CHANNEL"))
+        try:
+            for vue_nodes in (False, True):
+                check_canvas(browser, graphs, vue_nodes)
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

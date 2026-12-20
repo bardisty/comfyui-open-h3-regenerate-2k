@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <title>Open H3 Regenerate 2K</title>
+  <defs>
+    <clipPath id="body">
+      <path d="M34 89L96 104C136 67 178 82 197 151Q158 190 147 227Q190 253 245 253L262 299C196 272 144 269 121 209C111 183 113 155 92 138Z"/>
+    </clipPath>
+  </defs>
+  <rect width="400" height="400" rx="84" fill="#03151e"/>
+  <g id="hummingbird" transform="translate(-4 6)">
+    <path fill="#00969c" d="M202 138L263 48Q269 72 260 97Q229 117 202 138Z"/>
+    <path fill="#00969c" d="M197 249Q241 258 270 245L347 327Q258 308 197 249Z"/>
+    <path fill="#00cbb5" d="M165 258Q200 268 245 253L300 353Q228 330 165 258Z"/>
+    <g clip-path="url(#body)">
+      <path fill="#fff6de" d="M30 70H270V305H30Z"/>
+      <path fill="#ff602d" d="M30 70H200V196L101 224H24Z"/>
+      <path fill="#ffad39" d="M30 70H200V149Q159 175 95 177H24Z"/>
+      <path fill="#4df7d6" d="M30 70H200V151Q139 146 91 134L34 95Z"/>
+      <circle cx="137" cy="119" r="12" fill="#03151e"/>
+    </g>
+    <path fill="#0dc5b8" d="M162 221Q193 137 361 47Q342 142 261 186L335 160Q277 258 162 221Z"/>
+    <path fill="#56ffe1" d="M162 221Q193 137 361 47Q326 147 162 221Z"/>
+  </g>
+</svg>

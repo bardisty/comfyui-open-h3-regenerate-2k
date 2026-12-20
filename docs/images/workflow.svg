@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 310" width="1000" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">Open H3 Regenerate 2K IC starter workflow</title>
+  <desc id="desc">Load Video connects to draft. Load Open H3 Models supplies model, clip and vae. The refiner's video output connects to Save Video.</desc>
+  <rect width="1000" height="310" rx="16" fill="#05141d"/>
+  <g fill="#122630" stroke="#3a505a" stroke-width="1.5">
+    <rect x="26" y="22" width="266" height="88" rx="12"/>
+    <rect x="26" y="132" width="266" height="156" rx="12"/>
+    <rect x="396" y="60" width="318" height="190" rx="12" stroke="#36bea9"/>
+    <rect x="818" y="111" width="156" height="88" rx="12"/>
+    <path d="M26 66H292 M26 176H292 M396 104H714 M818 155H974"/>
+  </g>
+  <g fill="#f6fafb" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="20" font-weight="bold">
+    <text x="43" y="51">Load Video</text>
+    <text x="43" y="161">Load Open H3 Models</text>
+    <text x="413" y="89" fill="#56ffe1">Open H3 Regenerate 2K IC</text>
+    <text x="835" y="140">Save Video</text>
+  </g>
+  <g font-family="Inter, Segoe UI, Arial, sans-serif" font-size="19" fill="#dee9ed">
+    <g text-anchor="end">
+      <text x="262" y="95">VIDEO</text>
+      <text x="262" y="205">MODEL</text>
+      <text x="262" y="239">CLIP</text>
+      <text x="262" y="273">VAE</text>
+      <text x="684" y="133">video</text>
+      <text x="684" y="167" fill="#a2b3ba">frames</text>
+      <text x="684" y="201" fill="#a2b3ba">latent</text>
+    </g>
+    <text x="426" y="133">draft</text>
+    <text x="426" y="167">model</text>
+    <text x="426" y="201">clip</text>
+    <text x="426" y="235">vae</text>
+    <text x="848" y="184">video</text>
+  </g>
+  <g fill="none" stroke-width="4">
+    <path stroke="#56e8cd" d="M278 88C340 88 348 126 410 126 M700 126C762 126 770 177 832 177"/>
+    <path stroke="#bf9aff" d="M278 198C340 198 348 160 410 160"/>
+    <path stroke="#ffcd55" d="M278 232C340 232 348 194 410 194"/>
+    <path stroke="#ff7866" d="M278 266C340 266 348 228 410 228"/>
+    <path stroke="#8298a1" stroke-width="2" d="M700 155a5 5 0 1 1 0 10a5 5 0 1 1 0-10 M700 189a5 5 0 1 1 0 10a5 5 0 1 1 0-10"/>
+  </g>
+  <g stroke-width="12" stroke-linecap="round">
+    <path stroke="#56e8cd" d="M278 88h0 M410 126h0 M700 126h0 M832 177h0"/>
+    <path stroke="#bf9aff" d="M278 198h0 M410 160h0"/>
+    <path stroke="#ffcd55" d="M278 232h0 M410 194h0"/>
+    <path stroke="#ff7866" d="M278 266h0 M410 228h0"/>
+  </g>
+</svg>

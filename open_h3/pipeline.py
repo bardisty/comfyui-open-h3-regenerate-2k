@@ -1,0 +1,557 @@
+"""Native H3 conditioning, latent upscaling, Euler sampling and output geometry."""
+
+import gc
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+import torch
+
+from . import checkpoints, weights
+from .adapters import BLOCKS, LARGE_PASS_TOKENS, Refinement, check_base
+from .decode import available_memory, check_decoder_memory, decode, prepare_decoder
+from .motion import MotionGuide, encode_guide
+from .progress import stage
+from .video import (
+    FPS,
+    MAX_SINGLE,
+    WINDOW,
+    Draft,
+    canvas,
+    fit_size,
+    latent_length,
+    pass_length,
+    temporary_bytes,
+    window_starts,
+)
+from .weights import disk_space, model_filenames, required
+
+# (computed width, computed height, displayed height)
+TARGETS = {
+    "2K": (2560, 1440, 1440),
+    "1080p": (1920, 1088, 1080),
+    "768p": (1344, 768, 768),
+    "4K": (3840, 2176, 2160),
+}
+DRAFTS = {"768p": (1344, 768), "576p": (1024, 576), "512p": (896, 512), "384p": (672, 384)}
+TASK = (
+    "Enhance <Video 1> into a high-quality version of the same video. "
+    "Preserve the scene, objects, camera motion, timing, and composition of every frame. "
+    "Restore fine details and remove degradation. Do not continue or change the scene."
+)
+STANDARD = ("3 steps", "2 steps")
+IC = ("up3", "up4", "hf8")
+
+
+def schedule(sampler, start_sigma=0.0):
+    if start_sigma:
+        if sampler not in STANDARD or not 0.01 <= start_sigma <= 1:
+            raise ValueError("Custom start_sigma requires FL2VA and a value between 0.01 and 1.")
+        # Invert H3's shift-6 mapping, space the Euler steps uniformly in
+        # unshifted time, then reapply the shift. Zero keeps the exact release grid.
+        steps = int(sampler[0])
+        raw = start_sigma / (6 - 5 * start_sigma)
+        grid = [raw * (1 - i / steps) for i in range(1, steps)]
+        return [start_sigma, *(6 * x / (1 + 5 * x) for x in grid), 0.0]
+    if sampler == "3 steps":
+        return [0.909375, 6 / 7, 2 / 3, 0.0]
+    if sampler == "2 steps":
+        return [0.7, 42 / 85, 0.0]
+    steps = {"up3": 3, "up4": 4, "hf8": 8}[sampler]
+    raw = torch.tensor([1.0, 0.931506, 0.839236, 0.703462, 0.5, 0.296538, 0.160764, 0.068494, 0.0])
+    return (12 * raw / (1 + 11 * raw))[-steps - 1 :].tolist()
+
+
+def plan(size, draft_size, ic):
+    if draft_size == "auto":
+        draft_size = ("384p" if ic else "576p") if size == "768p" else "768p"
+    if ic and ((draft_size == "768p") == (size == "768p")):
+        raise ValueError(
+            "Use a 384p, 512p or 576p draft for IC at 768p, and a 768p draft for larger outputs."
+        )
+    width, height, keep = TARGETS[size]
+    draft = DRAFTS[draft_size]
+    stages = [(2560, 1440)] if height > 1440 else []
+    if draft != (width, height):
+        stages.append((width, height))
+    return draft, stages, keep
+
+
+def geometry(resolution, draft_size, ic, source, framing, *, latent_size=None):
+    """Return encoder size, latent upscale stages, sampling canvas and final video size."""
+    size, stages, keep = plan(resolution, draft_size, ic)
+    intermediate = stages[:-1]
+    w, h, _ = TARGETS[resolution]
+    if framing == "preserve":
+        size = latent_size or canvas(fit_size(source, size))
+        display = fit_size(source, (w, keep))
+        target = canvas(display)
+        intermediate = [canvas(fit_size(source, stage)) for stage in intermediate]
+    elif framing == "center crop":
+        target = (w, h)
+        display = (w, keep)
+        if source[1] > source[0]:
+            size, target, display = size[::-1], target[::-1], display[::-1]
+            intermediate = [stage[::-1] for stage in intermediate]
+        if latent_size:
+            size = latent_size
+            if tuple(sorted(size, reverse=True)) not in DRAFTS.values():
+                raise ValueError("Choose preserve framing for a custom H3 latent size.")
+    else:
+        raise ValueError("Choose preserve or center crop framing.")
+    # An incoming latent can already be larger than the 2K intermediate.
+    stages = []
+    if size != target:
+        stages = [stage for stage in intermediate if max(stage) > max(size)]
+        stages.append(target)
+    return size, stages, target, display
+
+
+def choose_length(count, long_video, target, reference, device=None):
+    budget = ram = 0
+    if WINDOW < count <= MAX_SINGLE and long_video == "auto":
+        import comfy.model_management as mm
+
+        budget = available_memory(device if device is not None else mm.get_torch_device())
+        ram = mm.get_free_memory(torch.device("cpu"))
+    return pass_length(count, long_video, target, reference, budget, ram)
+
+
+def check_vae(vae):
+    network = getattr(vae, "first_stage_model", None)
+    if (
+        getattr(vae, "latent_channels", None) != 24
+        or getattr(vae, "not_video", False)
+        or getattr(network, "encoder", None) is None
+        or getattr(network, "decoder", None) is None
+    ):
+        raise ValueError(
+            "Connect a MiniMax H3 video VAE with both encoder and decoder, "
+            "such as minimax_h3_video_vae_fp16.safetensors."
+        )
+
+
+def encode_prompt(clip, prompt, pixels, ic):
+    kwargs = {}
+    if ic:
+        prompt = TASK + "\n\nScene description: " + prompt
+        frames = pixels[::12].contiguous()
+        kwargs["minimax_ref_items"] = [
+            {"type": "video", "data": frames, "timestamps": [i / 2 for i in range(len(frames))]}
+        ]
+    tokens = clip.tokenize(prompt, **kwargs)
+    cond = clip.encode_from_tokens_scheduled(tokens)
+    if not cond or any(c[0].shape[-1] != 5120 or not c[0].shape[1] for c in cond):
+        raise ValueError("Use MiniMax H3 Qwen3-VL 32B (CLIP type minimax) and a scene description.")
+    if ic and not all("minimax_token_tags" in c[1] and (c[1]["minimax_token_tags"] == 0).any() for c in cond):
+        raise ValueError("No video tokens from Qwen3-VL. Use the MiniMax H3 32B encoder in minimax mode.")
+    return cond
+
+
+def load_upscaler(path):
+    import folder_paths
+    from comfy_extras.nodes_hunyuan import LatentUpscaleModelLoader
+
+    # ComfyUI expects the name relative to one of its model search paths.
+    roots = folder_paths.get_folder_paths("latent_upscale_models")
+    name = next(path.relative_to(root) for root in roots if path.is_relative_to(root))
+    return LatentUpscaleModelLoader.execute(str(name))[0]
+
+
+def upscale(latent, stages, upscaler):
+    from comfy_extras.nodes_minimax_h3 import MiniMaxH3LatentUpscaleWithModel
+
+    for w, h in stages:
+        latent = MiniMaxH3LatentUpscaleWithModel.execute(upscaler, {"samples": latent}, w, h)[0]["samples"]
+    return latent
+
+
+def sample(patched, refinement, positive, initial, reference, seed):
+    import comfy.model_management as mm
+    import comfy.sample
+    import comfy.samplers
+    from comfy.ldm.minimax.model import patchify_video, unpatchify_video
+    from comfy.nested_tensor import NestedTensor
+
+    sigmas = refinement.sigmas
+    # A 2K IC pass packs ~177k tokens. Dynamic VRAM can otherwise leave the
+    # encoder, upscaler and their allocator cache resident during attention.
+    tokens = initial.shape[-3:].numel() // 4
+    if reference is not None:
+        tokens += reference.shape[-3:].numel() // 4
+    if tokens > LARGE_PASS_TOKENS:
+        mm.free_memory(tokens * 80_000, patched.load_device)
+        mm.soft_empty_cache()
+
+    rng = torch.Generator(device=patched.load_device).manual_seed(seed)
+
+    def noise_like(z):
+        t, h, w = z.shape[-3:]
+        rows = torch.randn(
+            (t * (h // 2) * (w // 2), 96), device=patched.load_device, dtype=torch.float32, generator=rng
+        )
+        return unpatchify_video(rows, t, h // 2, w // 2).to(z.device)
+
+    if reference is not None:
+        t, h, w = reference.shape[-3:]
+        # Both draws use a single generator in patch order. Bypass the native
+        # per-reference RNG, keeping the reference time at 0.999.
+        anchor = 0.999 * reference.float() + 0.001 * noise_like(reference)
+        block = {
+            "kind": "video",
+            "latent_t": t,
+            "latent_h": h,
+            "latent_w": w,
+            "ref_audio_t": 0,
+            "latent": anchor,
+        }
+        positive = [
+            [emb, {**meta, "minimax_refs": [block], "minimax_visual_cond_noise_aug": 0.999}]
+            for emb, meta in positive
+        ]
+
+        def reference_rows(payload, device):
+            return patchify_video(payload["cond_video_latents"][0]).to(device)
+
+        patched.add_object_patch("diffusion_model._cond_video_rows", reference_rows)
+    zeros = torch.zeros_like(refinement.silence, device=initial.device)
+    noise = NestedTensor((noise_like(initial), zeros))
+    latent = NestedTensor((initial.float(), zeros))
+
+    output = comfy.sample.sample_custom(
+        patched,
+        noise,
+        1.0,
+        comfy.samplers.sampler_object("euler"),
+        torch.tensor(sigmas),
+        positive,
+        [],
+        latent,
+        seed=seed,
+    )
+    video = output.unbind()[0]
+    if not torch.isfinite(video).all():
+        raise RuntimeError("The H3 sampler produced nonfinite values. Check model and precision settings.")
+    return video
+
+
+def _draft_latent(draft):
+    z = draft["samples"]
+    if getattr(z, "is_nested", False):
+        z = z.tensors[0]
+    # This input is one original H3 draft, before any overlapping refinement.
+    length, _, count, _ = checkpoints.layout({**draft, "samples": z})
+    if z.shape[0] != 1:
+        raise ValueError("Connect a single H3 draft latent, not a batch of refined windows.")
+    return z, length, count
+
+
+@dataclass
+class _RenderDecoder:
+    """The decoder shared by the sampling and decode stages of a combined node."""
+
+    mode: str
+    fast: object = None
+
+    def check_capacity(self, length, height, width):
+        if self.fast is None:
+            return
+        shape = (1, 24, latent_length(length), height // 16, width // 16)
+        self.fast = check_decoder_memory(self.fast, self.mode, shape, before_sampling=True)
+        if self.fast is None:
+            # ComfyUI's VAE and patcher can reference one another. Release
+            # the rejected model's host tensors before allocating sampler state.
+            gc.collect()
+
+
+def refine(
+    draft,
+    model,
+    clip,
+    vae,
+    prompt,
+    resolution,
+    draft_size,
+    sampler,
+    seed,
+    download_missing,
+    sharp=1.0,
+    start_sigma=0.0,
+    long_video="auto",
+    audio=None,
+    progress=None,
+    framing="preserve",
+    motion_guidance=0.0,
+    *,
+    render_decoder=None,
+):
+    import comfy.model_management as mm
+    import folder_paths
+    from comfy.utils import ProgressBar
+
+    ic = sampler in IC
+    if not 0 <= motion_guidance <= 1:
+        raise ValueError("Motion guidance must be between 0 and 1.")
+    check_base(model, ic)
+    if not ic and not prompt.strip():
+        raise ValueError("Describe the scene or paste the original H3 prompt.")
+    sigmas = schedule(sampler, start_sigma)
+    direct = isinstance(draft, dict)
+    latent_size = None
+    if direct:
+        if ic:
+            raise ValueError("IC needs the original video or RGB frames for Qwen vision conditioning.")
+        z, length, count = _draft_latent(draft)
+        if audio is None:
+            audio = draft.get("open_h3_audio")
+        latent_size = (z.shape[-1] * 16, z.shape[-2] * 16)
+        actual_size = (
+            tuple(draft.get("open_h3_crop", latent_size)) if draft.get("open_h3_resize") else latent_size
+        )
+    else:
+        check_vae(vae)
+        stage("Reading draft and checking render settings")
+        source = Draft.read(draft, ic)
+        count = source.count
+        actual_size = (source.frames.shape[2], source.frames.shape[1])
+        if audio is None:
+            audio = source.audio
+    size, stages, (w, h), (out_w, out_h) = geometry(
+        resolution, draft_size, ic, actual_size, framing, latent_size=latent_size
+    )
+    logging.info(
+        "Open H3 %s: source %s, draft %s, canvas %dx%d, output %dx%d",
+        framing,
+        actual_size,
+        size,
+        w,
+        h,
+        out_w,
+        out_h,
+    )
+    if not direct:
+        length = choose_length(count, long_video, (w, h), size if ic else None, model.load_device)
+
+    use_upscaler = bool(stages) and sampler != "hf8"
+    keys = required(ic, use_upscaler, sharp)
+    if render_decoder and render_decoder.mode == "fast":
+        keys.append("fast_vae")
+    categories = {weights.ASSETS[key].category for key in keys}
+    roots = {key: [Path(p) for p in folder_paths.get_folder_paths(key)] for key in categories}
+    download_bar = ProgressBar(100) if download_missing else None
+
+    def report(done, total):
+        mm.throw_exception_if_processing_interrupted()
+        if download_bar is not None:
+            download_bar.update_absolute(100 * done // total)
+
+    def check_storage(length):
+        need = temporary_bytes(
+            count, length, (out_w, out_h), (w, h), not direct and motion_guidance and size != (w, h)
+        )
+        if need:
+            temp = folder_paths.get_temp_directory()
+            if disk_space(temp)[1] < need:
+                raise OSError(
+                    f"Open H3 needs {need / 1e9:.1f} GB free in {temp}. Try a shorter clip or lower resolution."
+                )
+            return temp, need
+        return None
+
+    reserve = check_storage(length)
+    stage("Checking adapters and upscaler")
+    paths, missing = weights.plan_install(keys, roots, download_missing, filenames=model_filenames)
+    if render_decoder:
+        # Budget all pending transfers together, but load the decoder first so a
+        # bad file never triggers adapter downloads or wastes a sampling pass.
+        if missing:
+            weights.check_space(missing, reserve)
+        path = paths.pop("fast_vae", None) or missing.pop("fast_vae", None)
+        render_decoder.fast = prepare_decoder(render_decoder.mode, download_missing, path=path)
+        if not direct and long_video == "auto" and length > WINDOW:
+            # A non-dynamic VAE can now occupy several GB of host memory.
+            length = choose_length(count, long_video, (w, h), size if ic else None, model.load_device)
+        render_decoder.check_capacity(length, h, w)
+        reserve = check_storage(length)
+    if missing:
+        weights.install(missing, report, notify=stage, reserve=reserve)
+        paths.update(missing)
+        check_storage(length)
+    upscaler = load_upscaler(paths["upscaler"]) if use_upscaler else None
+    units = len(sigmas) * BLOCKS
+
+    def passes(length):
+        starts = [0] if count <= length else window_starts(count)
+        stage(
+            f"{'Ref2VA IC' if ic else 'FL2VA'}   {out_w} x {out_h}   {count} frames at {FPS} fps   "
+            f"{framing}   {sampler}   {len(starts)} pass(es)   audio {'yes' if audio is not None else 'no'}"
+        )
+        bar = progress or ProgressBar(units * len(starts))
+        if progress is not None:
+            # The combined nodes decode after writing the recovery checkpoint.
+            bar.total = (units + BLOCKS) * len(starts)
+
+        def on_block(step, index):
+            mm.throw_exception_if_processing_interrupted()
+            bar.update_absolute(base + (step + 1) * BLOCKS + index)
+
+        patched = model.clone()
+        refinement = Refinement(patched, paths, sigmas, sharp, on_block, frames=length)
+        positive = None
+        latents = []
+        t = latent_length(length)
+        for index, start in enumerate(starts):
+            base = index * units
+            prefix = f"Pass {index + 1}/{len(starts)}   "
+            mm.throw_exception_if_processing_interrupted()
+            logging.info(
+                "Open H3 pass %d/%d at frame %d of %d (%d padded frames)",
+                index + 1,
+                len(starts),
+                start,
+                count,
+                length,
+            )
+            stage(prefix + ("Reading latent" if direct else "Encoding draft"))
+            pixels = None if direct else source.window(start, size, length, preserve=framing == "preserve")
+            reference = z if direct else vae.encode(pixels)
+            if tuple(reference.shape) != (1, 24, t, size[1] // 16, size[0] // 16):
+                raise ValueError(f"Unexpected H3 video VAE latent shape {tuple(reference.shape)}.")
+            guide = None
+            if motion_guidance and not direct:
+                guide = reference
+                if size != (w, h):
+                    mm.throw_exception_if_processing_interrupted()
+                    stage(prefix + f"Encoding motion reference at {w} x {h}")
+                    guide = encode_guide(source, pixels, start, (w, h), framing, vae)
+            bar.update_absolute(base + BLOCKS // 3)
+            if ic or positive is None:
+                stage(prefix + "Encoding prompt")
+                positive = encode_prompt(clip, prompt, pixels, ic)
+            del pixels
+            bar.update_absolute(base + 2 * BLOCKS // 3)
+            if sampler == "hf8":
+                initial = reference.new_zeros(1, 24, t, h // 16, w // 16)
+            elif use_upscaler:
+                stage(prefix + "Upscaling latent")
+                initial = upscale(reference, stages, upscaler)
+            else:
+                initial = reference
+            bar.update_absolute(base + BLOCKS)
+            window_model = patched
+            if motion_guidance:
+                # A native draft latent has no RGB reference. Use its enlarged latent directly.
+                if guide is None:
+                    guide = initial
+                if guide.shape != initial.shape:
+                    raise ValueError("The motion reference and H3 sampling canvas must match.")
+                if sampler != "hf8" and guide is not initial:
+                    initial = torch.lerp(initial.float(), guide.to(initial.device).float(), motion_guidance)
+                # Each window gets one hook with its own reference. Never stack them on the base model.
+                window_model = patched.clone()
+                window_model.set_model_sampler_post_cfg_function(MotionGuide(guide, motion_guidance))
+            stage(prefix + f"Sampling with {sampler}")
+            samples = sample(window_model, refinement, positive, initial, reference if ic else None, seed)
+            latents.append(samples.cpu())
+            del reference, initial, samples, window_model, guide
+            bar.update_absolute(base + units)
+
+        latent = {
+            "samples": latents[0] if len(starts) == 1 else torch.cat(latents, dim=0),
+            "open_h3_window_starts": starts,
+            "open_h3_frame_count": count,
+            "open_h3_crop": [out_w, out_h],
+        }
+        if framing == "preserve" and (w, h) != (out_w, out_h):
+            latent["open_h3_resize"] = True
+        if audio is not None:
+            end = round(count * audio["sample_rate"] / FPS)
+            latent["open_h3_audio"] = {**audio, "waveform": audio["waveform"][..., :end].cpu()}
+        return latent
+
+    if not direct and long_video == "auto" and length > WINDOW:
+        try:
+            return passes(length)
+        except Exception as exc:
+            mm.raise_non_oom(exc)
+            stage("Single pass ran out of memory. Retrying in overlapping windows.", level=logging.WARNING)
+        # Release the exception traceback (and tensors) before retrying.
+        mm.soft_empty_cache()
+        length = WINDOW
+        check_storage(length)
+    return passes(length)
+
+
+def run(
+    draft,
+    model,
+    clip,
+    vae,
+    prompt,
+    resolution,
+    draft_size,
+    sampler,
+    seed,
+    download_missing,
+    sharp=1.0,
+    start_sigma=0.0,
+    long_video="auto",
+    checkpoint="on failure",
+    decoder="standard",
+    framing="preserve",
+    motion_guidance=0.0,
+):
+    from comfy.utils import ProgressBar
+
+    render_decoder = _RenderDecoder(decoder) if decoder != "standard" else None
+    progress = ProgressBar(1)
+    latent = refine(
+        draft,
+        model,
+        clip,
+        vae,
+        prompt,
+        resolution,
+        draft_size,
+        sampler,
+        seed,
+        download_missing,
+        sharp,
+        start_sigma,
+        long_video,
+        progress=progress,
+        framing=framing,
+        motion_guidance=motion_guidance,
+        render_decoder=render_decoder,
+    )
+    path = None
+    if checkpoint != "off":
+        stage("Saving recovery checkpoint")
+        try:
+            path = checkpoints.save(latent)
+        except OSError:
+            if checkpoint == "keep":
+                raise
+            logging.warning(
+                "Open H3 could not write a recovery checkpoint. Continuing to decode.", exc_info=True
+            )
+
+    def report(done):
+        progress.update_absolute(progress.total - (len(latent["samples"]) - done) * BLOCKS)
+
+    fast = render_decoder.fast if render_decoder else None
+    try:
+        video, frames = decode(
+            latent, vae, decoder if fast is not None else "standard", report=report, fast=fast
+        )
+    except Exception:
+        if path:
+            logging.error("Open H3 decode stopped. Load %s with Load Open H3 Checkpoint.", path)
+        raise
+    if path and checkpoint == "on failure":
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logging.warning("Could not remove Open H3 checkpoint %s", path)
+    stage("Video ready")
+    return video, frames, latent

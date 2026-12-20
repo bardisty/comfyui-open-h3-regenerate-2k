@@ -1,0 +1,171 @@
+{
+  "id": "b2b048c0-97f7-4848-bdeb-f64a2a9c1d20",
+  "revision": 0,
+  "last_node_id": 5,
+  "last_link_id": 2,
+  "nodes": [
+    {
+      "id": 2,
+      "type": "OpenH3DownloadModels",
+      "pos": [
+        50,
+        100
+      ],
+      "size": [
+        490,
+        195
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "variant",
+          "type": "COMBO",
+          "widget": {
+            "name": "variant"
+          },
+          "link": null
+        },
+        {
+          "name": "encoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "encoder"
+          },
+          "link": null
+        },
+        {
+          "name": "fast_decoder",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "fast_decoder"
+          },
+          "link": null
+        },
+        {
+          "name": "action",
+          "type": "COMBO",
+          "widget": {
+            "name": "action"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3DownloadModels",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "FL2VA",
+        "nvfp4",
+        false,
+        "check"
+      ],
+      "widgets_values_named": {
+        "variant": "FL2VA",
+        "encoder": "nvfp4",
+        "fast_decoder": false,
+        "action": "check"
+      }
+    },
+    {
+      "id": 3,
+      "type": "PreviewAny",
+      "pos": [
+        640,
+        100
+      ],
+      "size": [
+        740,
+        560
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "widgets_values_named": {},
+      "title": "Model files"
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [
+        50,
+        350
+      ],
+      "size": [
+        490,
+        265
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "### Install Open H3 models\n\nChoose FL2VA, Ref2VA IC or both. Keep **nvfp4**. If you have the H3 32B INT8 encoder, select **int8** to skip the 15.7 GB download.\n\nQueue with **check**, then **download missing** if needed. Refresh node definitions.\n\nTo verify StreamRender, enable **fast_decoder** and queue with **verify**."
+      ],
+      "widgets_values_named": {
+        "text": "### Install Open H3 models\n\nChoose FL2VA, Ref2VA IC or both. Keep **nvfp4**. If you have the H3 32B INT8 encoder, select **int8** to skip the 15.7 GB download.\n\nQueue with **check**, then **download missing** if needed. Refresh node definitions.\n\nTo verify StreamRender, enable **fast_decoder** and queue with **verify**."
+      },
+      "title": "Quick start",
+      "color": "#263238",
+      "bgcolor": "#31414a"
+    }
+  ],
+  "links": [
+    [
+      2,
+      2,
+      0,
+      3,
+      0,
+      "STRING"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.78,
+      "offset": [
+        20,
+        25
+      ]
+    }
+  },
+  "version": 0.4
+}

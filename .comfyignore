@@ -1,0 +1,10 @@
+# Keep the bundled demo in docs/examples and the workflow thumbnails in the archive.
+.comfyignore
+.github/
+.gitignore
+CHANGELOG.md
+README.md
+BENCHMARKS.md
+docs/REFERENCE.md
+docs/images/
+tests/

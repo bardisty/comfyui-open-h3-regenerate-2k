@@ -1,0 +1,686 @@
+"""ComfyUI V3 nodes. All model management stays with native ComfyUI loaders."""
+
+from pathlib import Path
+
+import folder_paths
+from comfy_api.latest import InputImpl, io, ui
+
+from . import caption, checkpoints, lips, pipeline, preflight, weights
+from .decode import DECODERS, decode
+from .progress import stage
+
+CATEGORY = "video/Open H3"
+
+
+def _is_base(name):
+    return (
+        "h3" in name and "pruned" in name and ("fl2va" in name or "ref2va" in name) and "viggle" not in name
+    )
+
+
+def _is_encoder(name):
+    return "h3" in name and "32b" in name
+
+
+def _is_caption_model(name):
+    return (
+        "qwen3vl" in name.replace("-", "").replace("_", "")
+        and any(size in name for size in ("2b", "4b", "8b"))
+        and "32b" not in name
+        and "h3" not in name
+    )
+
+
+def _installed(category, include):
+    names = [n for n in weights.model_filenames(category) if include(Path(n).name.lower())]
+    return sorted(names, key=lambda n: (len(Path(n).parts), n))
+
+
+def choices(category, include, *defaults):
+    # ComfyUI validates the exact widget strings saved in examples before execute().
+    installed = _installed(category, include)
+    installed.sort(key=lambda n: Path(n).name.lower() != defaults[0])
+    return installed + [name for name in defaults if name not in installed]
+
+
+def _alternative(category, include):
+    return next((n for n in _installed(category, include) if folder_paths.get_full_path(category, n)), None)
+
+
+def _loader_name(category, name):
+    if Path(name).name != name or folder_paths.get_full_path(category, name):
+        return name
+    # An example's bare filename may already be installed in a subfolder.
+    return _alternative(category, lambda n: n == name.lower()) or name
+
+
+class OpenH3Loader(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3Loader",
+            display_name="Load Open H3 Models",
+            category=CATEGORY,
+            description="Load a pruned MiniMax H3 base, Qwen3-VL and the video VAE. Use Ref2VA for IC or FL2VA for standard.",
+            inputs=[
+                io.Combo.Input(
+                    "base",
+                    options=choices(
+                        "diffusion_models",
+                        _is_base,
+                        weights.ASSETS["fl2va"].name,
+                        weights.ASSETS["ref2va"].name,
+                    ),
+                ),
+                io.Combo.Input(
+                    "text_encoder",
+                    options=choices(
+                        "text_encoders", _is_encoder, *(weights.ASSETS[key].name for key in weights.ENCODERS)
+                    ),
+                ),
+                io.Combo.Input(
+                    "video_vae",
+                    options=choices(
+                        "vae",
+                        lambda n: "h3" in n and "video_vae" in n,
+                        weights.ASSETS["video_vae"].name,
+                    ),
+                ),
+            ],
+            outputs=[io.Model.Output(), io.Clip.Output(), io.Vae.Output()],
+        )
+
+    @classmethod
+    def execute(cls, base, text_encoder, video_vae):
+        import nodes
+
+        base = _loader_name("diffusion_models", base)
+        text_encoder = _loader_name("text_encoders", text_encoder)
+        video_vae = _loader_name("vae", video_vae)
+        missing = {
+            category: name
+            for category, name in (
+                ("diffusion_models", base),
+                ("text_encoders", text_encoder),
+                ("vae", video_vae),
+            )
+            if not folder_paths.get_full_path(category, name)
+        }
+        if missing:
+            lines = [f"Missing models/{category}/{name}" for category, name in missing.items()]
+            if "text_encoders" in missing and (other := _alternative("text_encoders", _is_encoder)):
+                lines.append(f"Select the installed encoder {other} in text_encoder to reuse it.")
+            if "diffusion_models" in missing:
+                variant = "ref2va" if "ref2va" in Path(base).name.lower() else "fl2va"
+                if other := _alternative("diffusion_models", lambda n: _is_base(n) and variant in n):
+                    lines.append(f"Select the installed model {other} in base to reuse it.")
+                elif other := _alternative("diffusion_models", _is_base):
+                    workflow = "FL2VA" if variant == "ref2va" else "Ref2VA IC"
+                    lines.append(f"To use the installed {other}, open a {workflow} workflow.")
+            lines.append(
+                "Run Download Open H3 Models if you need the missing files, then refresh node definitions. "
+                "Manual downloads are available at https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main"
+            )
+            raise FileNotFoundError("\n".join(lines))
+        stage("Loading the H3 base model")
+        (model,) = nodes.UNETLoader().load_unet(base, "default")
+        stage("Loading the text encoder")
+        (clip,) = nodes.CLIPLoader().load_clip(text_encoder, "minimax")
+        stage("Loading the video VAE")
+        (vae,) = nodes.VAELoader().load_vae(video_vae)
+        return io.NodeOutput(model, clip, vae)
+
+
+class OpenH3DownloadModels(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3DownloadModels",
+            display_name="Download Open H3 Models",
+            category=CATEGORY,
+            description="Check installed files or download missing weights from Hugging Face. Connect report to Preview as Text.",
+            is_output_node=True,
+            inputs=[
+                io.Combo.Input("variant", options=["FL2VA", "Ref2VA IC", "both"]),
+                io.Combo.Input("encoder", options=list(weights.ENCODERS)),
+                io.Boolean.Input(
+                    "fast_decoder", default=False, tooltip="Include the optional 6.47 GB decoder."
+                ),
+                io.Combo.Input(
+                    "action",
+                    options=["check", "download missing", "verify"],
+                    default="check",
+                    tooltip="Check names, sizes and disk space. Verify reads installed files to check SHA-256.",
+                ),
+            ],
+            outputs=[io.String.Output(display_name="report")],
+        )
+
+    @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        return float("nan")  # Files and free space can change between identical runs.
+
+    @classmethod
+    def execute(cls, variant, encoder, fast_decoder, action):
+        import comfy.model_management as mm
+        from comfy.utils import ProgressBar
+
+        keys = weights.model_keys(
+            {"FL2VA": "standard", "Ref2VA IC": "ic", "both": "both"}[variant], encoder, fast_decoder
+        )
+        bar = ProgressBar(100)
+
+        def progress(done, total):
+            mm.throw_exception_if_processing_interrupted()
+            bar.update_absolute(done * 100 // total)
+
+        stage("Checking installed models and free space")
+        report = weights.setup(
+            keys,
+            preflight.model_roots(keys),
+            action,
+            filenames=weights.model_filenames,
+            notify=stage,
+            progress=progress,
+        )
+        stage(report.splitlines()[0])
+        return io.NodeOutput(report, ui=ui.PreviewText(report))
+
+
+class OpenH3ExampleVideo(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3ExampleVideo",
+            display_name="Open H3 Hummingbird Example",
+            category=CATEGORY,
+            description="Load the bundled five-second 576p draft. Replace with Load Video for your own clip.",
+            inputs=[],
+            outputs=[io.Video.Output(display_name="draft")],
+        )
+
+    @classmethod
+    def execute(cls):
+        path = Path(__file__).resolve().parents[1] / "docs" / "examples" / "hummingbird.mp4"
+        if not path.is_file():
+            raise FileNotFoundError("Missing bundled hummingbird.mp4. Replace this node with Load Video.")
+        return io.NodeOutput(InputImpl.VideoFromFile(str(path)))
+
+
+def strength_input():
+    return io.Float.Input(
+        "start_sigma",
+        default=0.0,
+        min=0.0,
+        max=1.0,
+        step=0.01,
+        optional=True,
+        advanced=True,
+        display_name="regeneration strength (FL2VA)",
+        tooltip="0 uses the exact sampler preset. Try 0.8 for less redraw than the 3-step preset. "
+        "Higher values allow more change. Leave at 0 for IC.",
+    )
+
+
+def seed_input():
+    return io.Int.Input(
+        "seed", default=42, min=0, max=2**62 - 1, control_after_generate=io.ControlAfterGenerate.fixed
+    )
+
+
+def motion_input():
+    return io.Float.Input(
+        "motion_guidance",
+        default=0.0,
+        min=0.0,
+        max=1.0,
+        step=0.05,
+        optional=True,
+        advanced=True,
+        display_name="motion guidance (experimental)",
+        tooltip="0 keeps the normal sampler. Use the draft's motion to guide denoising across the entire frame. "
+        "Adds a target-size VAE encode for upscaled video. High values can soften detail or leave trails.",
+    )
+
+
+def duration_input():
+    return io.Combo.Input(
+        "long_video",
+        options=["auto", "windows", "single pass"],
+        default="auto",
+        optional=True,
+        advanced=True,
+        tooltip="Auto tries one pass up to 15 seconds when memory allows. "
+        "Windows always uses overlapping 124-frame passes. Single pass forces one attempt up to 15 seconds.",
+    )
+
+
+def framing_input():
+    return io.Combo.Input(
+        "framing",
+        options=["center crop", "preserve"],
+        default="preserve",
+        optional=True,
+        tooltip="Preserve keeps the full frame and fits the original aspect ratio inside the selected resolution. "
+        "Center crop fills the original landscape or portrait preset.",
+    )
+
+
+def decoder_input():
+    return io.Combo.Input(
+        "decoder",
+        options=list(DECODERS),
+        default="standard",
+        optional=True,
+        advanced=True,
+        tooltip="Standard uses the connected VAE. Auto tries an installed fast decoder. "
+        "Fast requires StreamRender / Sol-H3-VAE (6.5 GB). Both fall back to the connected VAE on low memory.",
+    )
+
+
+class OpenH3Preflight(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3Preflight",
+            display_name="Open H3 Preflight",
+            category=CATEGORY,
+            description="Estimate output, passes and temporary space without loading models. Connect report to Preview as Text.",
+            is_output_node=True,
+            inputs=[
+                io.MultiType.Input("draft", [io.Video, io.Image]),
+                io.Combo.Input(
+                    "sampler",
+                    options=[*pipeline.STANDARD, *pipeline.IC],
+                    tooltip="2 or 3 steps selects FL2VA. up3, up4 and hf8 select Ref2VA IC.",
+                ),
+                io.Combo.Input("resolution", options=list(pipeline.TARGETS), default="768p"),
+                io.Combo.Input("encoder", options=list(weights.ENCODERS)),
+                framing_input(),
+                io.Combo.Input(
+                    "draft_size", options=["auto", *pipeline.DRAFTS], advanced=True, optional=True
+                ),
+                duration_input(),
+                decoder_input(),
+                strength_input(),
+                io.Float.Input(
+                    "sharp", default=1.0, min=0.0, max=2.0, step=0.05, optional=True, advanced=True
+                ),
+                motion_input(),
+            ],
+            outputs=[io.String.Output(display_name="report")],
+        )
+
+    @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        return float("nan")
+
+    @classmethod
+    def execute(cls, **kwargs):
+        import comfy.model_management as mm
+
+        try:
+            report = preflight.render_report(
+                **kwargs, check_interrupted=mm.throw_exception_if_processing_interrupted
+            )
+        except (ValueError, OSError) as exc:
+            report = f"Preflight failed. {exc}"
+        stage(report.splitlines()[0])
+        return io.NodeOutput(report, ui=ui.PreviewText(report))
+
+
+def schema(ic):
+    variants = pipeline.IC if ic else pipeline.STANDARD
+    base = "Ref2VA" if ic else "FL2VA"
+    return io.Schema(
+        node_id="OpenH3RegenerateIC" if ic else "OpenH3Regenerate",
+        display_name="Open H3 Regenerate 2K" + (" IC" if ic else ""),
+        category=CATEGORY,
+        search_aliases=["MiniMax", "upscale video", "NVIDIA"],
+        description=(
+            "Keep the draft in context to preserve faces, motion and lettering."
+            if ic
+            else "Refine a video with the merged FL2VA, Turbo and Sharp adapter."
+        )
+        + " Returns one 24 fps video with the source soundtrack.",
+        inputs=[
+            io.MultiType.Input(
+                "draft",
+                [io.Video, io.Image],
+                tooltip=(
+                    "Video or 24 fps RGB batch. "
+                    + ("IC needs at least 113 frames at 24 fps. " if ic else "")
+                    + "Portrait inputs use a portrait canvas. Auto selects a pass length based on memory."
+                ),
+            ),
+            io.Model.Input("model", tooltip=f"Pruned H3 {base} without additional Turbo or HyperFlow LoRAs."),
+            io.Clip.Input("clip", tooltip="MiniMax H3 Qwen3-VL 32B."),
+            io.Vae.Input("vae", tooltip="MiniMax H3 video VAE."),
+            io.String.Input(
+                "prompt",
+                multiline=True,
+                default="",
+                dynamic_prompts=False,
+                tooltip="Paste the original draft prompt." + (" May be empty." if ic else ""),
+            ),
+            io.Combo.Input(
+                "resolution",
+                options=list(pipeline.TARGETS),
+                default="768p",
+                tooltip="Start at 768p to check memory use. Preserve framing uses this as the bounding box.",
+            ),
+            io.Combo.Input(
+                "sampler",
+                options=list(variants),
+                default=variants[0],
+                tooltip=(
+                    "up3 and up4 start from the enlarged draft. hf8 starts from noise."
+                    if ic
+                    else "Three Euler steps for detail or two for a gentler pass."
+                ),
+            ),
+            seed_input(),
+            io.Combo.Input(
+                "draft_size",
+                options=["auto", *pipeline.DRAFTS] if ic else ["auto", "768p", "576p"],
+                default="auto",
+                advanced=True,
+                tooltip="Canvas used for encoding. Auto follows the release presets.",
+            ),
+            *(
+                [
+                    io.Float.Input(
+                        "sharp",
+                        default=1.0,
+                        min=0.0,
+                        max=2.0,
+                        step=0.05,
+                        advanced=True,
+                        tooltip="Strength of LMS Sharp. Set to zero to disable.",
+                    )
+                ]
+                if ic
+                else []
+            ),
+            io.Boolean.Input(
+                "download_missing",
+                default=False,
+                tooltip="Fetch missing adapters and upscaler (up to 9.1 GB). Selecting fast also allows a 6.5 GB decoder download.",
+            ),
+            *([] if ic else [strength_input()]),
+            duration_input(),
+            io.Combo.Input(
+                "checkpoint",
+                options=["on failure", "keep", "off"],
+                default="on failure",
+                optional=True,
+                advanced=True,
+                tooltip="Save sampled latents and source audio to output/open_h3_latents before decode. "
+                "On failure removes the file after a successful decode. Keep retains it for later use.",
+            ),
+            decoder_input(),
+            framing_input(),
+            motion_input(),
+        ],
+        outputs=[
+            io.Video.Output(display_name="video"),
+            io.Image.Output(display_name="frames"),
+            io.Latent.Output(
+                display_name="latent",
+                tooltip="One padded latent per pass, stacked on the batch axis. Use video or frames for the joined result.",
+            ),
+        ],
+    )
+
+
+class OpenH3Regenerate(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return schema(False)
+
+    @classmethod
+    def execute(cls, **kwargs):
+        return io.NodeOutput(*pipeline.run(**kwargs))
+
+
+class OpenH3RegenerateIC(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return schema(True)
+
+    @classmethod
+    def execute(cls, **kwargs):
+        return io.NodeOutput(*pipeline.run(**kwargs))
+
+
+class OpenH3RefineLatent(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3RefineLatent",
+            display_name="Open H3 Refine Latent",
+            category=CATEGORY + "/advanced",
+            description="Sample without decoding. Choose 2 or 3 steps for FL2VA, up3/up4/hf8 for Ref2VA IC.",
+            inputs=[
+                io.MultiType.Input(
+                    "draft",
+                    [io.Video, io.Image, io.Latent],
+                    tooltip="IC requires a video or RGB frames. FL2VA also accepts one native H3 draft latent.",
+                ),
+                io.Model.Input("model"),
+                io.Clip.Input("clip"),
+                io.String.Input("prompt", multiline=True, default="", dynamic_prompts=False),
+                io.Combo.Input("resolution", options=list(pipeline.TARGETS), default="768p"),
+                io.Combo.Input("sampler", options=[*pipeline.STANDARD, *pipeline.IC]),
+                seed_input(),
+                io.Combo.Input(
+                    "draft_size",
+                    options=["auto", *pipeline.DRAFTS],
+                    default="auto",
+                    advanced=True,
+                    tooltip="Used for video and RGB inputs. A draft latent provides its own size.",
+                ),
+                io.Float.Input(
+                    "sharp",
+                    default=1.0,
+                    min=0.0,
+                    max=2.0,
+                    step=0.05,
+                    advanced=True,
+                    tooltip="LMS Sharp strength for IC only.",
+                ),
+                io.Boolean.Input("download_missing", default=False),
+                io.Boolean.Input(
+                    "save_checkpoint",
+                    default=True,
+                    tooltip="Keep a recoverable copy with audio in output/open_h3_latents.",
+                ),
+                io.Vae.Input("vae", optional=True, tooltip="Required for VIDEO or IMAGE drafts."),
+                io.Audio.Input(
+                    "audio", optional=True, tooltip="Override the soundtrack or supply decoded H3 audio."
+                ),
+                strength_input(),
+                duration_input(),
+                framing_input(),
+                motion_input(),
+            ],
+            outputs=[io.Latent.Output(display_name="latent"), io.String.Output(display_name="checkpoint")],
+        )
+
+    @classmethod
+    def execute(cls, save_checkpoint, vae=None, **kwargs):
+        latent = pipeline.refine(vae=vae, **kwargs)
+        if save_checkpoint:
+            stage("Saving recovery checkpoint")
+        name = checkpoints.save(latent).name if save_checkpoint else ""
+        return io.NodeOutput(latent, name)
+
+
+class OpenH3Decode(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3Decode",
+            display_name="Open H3 Decode",
+            category=CATEGORY + "/advanced",
+            description="Decode saved or freshly sampled H3 latents, join windows, crop and restore source audio.",
+            inputs=[
+                io.Latent.Input("latent"),
+                io.Vae.Input(
+                    "vae", tooltip="Full H3 video VAE for standard decoding and low-memory fallback."
+                ),
+                decoder_input(),
+                io.Boolean.Input(
+                    "download_missing",
+                    default=False,
+                    optional=True,
+                    tooltip="Allow fast mode to download the 6.5 GB decoder.",
+                ),
+            ],
+            outputs=[io.Video.Output(display_name="video"), io.Image.Output(display_name="frames")],
+        )
+
+    @classmethod
+    def execute(cls, latent, vae, decoder="standard", download_missing=False):
+        pipeline.check_vae(vae)
+        return io.NodeOutput(*decode(latent, vae, decoder, download_missing))
+
+
+class OpenH3PreserveLipSync(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3PreserveLipSync",
+            display_name="Open H3 Preserve Lip Sync",
+            is_deprecated=True,
+            category=CATEGORY,
+            description="Legacy source compositing for older workflows. Can leave visible seams and softer mouths.",
+            inputs=[
+                io.MultiType.Input("draft", [io.Video, io.Image], tooltip="The original full-length draft."),
+                io.MultiType.Input(
+                    "refined",
+                    [io.Video, io.Image],
+                    tooltip="Joined 24 fps video or frames from either refiner or Open H3 Decode.",
+                ),
+                io.Float.Input(
+                    "strength",
+                    default=1.0,
+                    min=0.0,
+                    max=1.0,
+                    step=0.05,
+                    tooltip="1 restores the original mouth. 0 keeps the refinement unchanged.",
+                ),
+                io.Float.Input(
+                    "coverage",
+                    default=1.0,
+                    min=0.5,
+                    max=2.0,
+                    step=0.05,
+                    tooltip="Scale the tracked mouth regions. Has no effect with a manual mask.",
+                ),
+                io.Int.Input(
+                    "feather",
+                    default=12,
+                    min=0,
+                    max=128,
+                    step=1,
+                    tooltip="Soften the edges in output pixels. Use 0 for an already feathered mask.",
+                ),
+                io.Combo.Input(
+                    "framing",
+                    options=list(lips.FRAMINGS),
+                    default="preserve",
+                    tooltip="Match the refiner. For center crop, choose the draft size used when encoding.",
+                ),
+                io.Boolean.Input(
+                    "download_missing",
+                    default=False,
+                    tooltip="Allow a one-time 230 KB YuNet detector download for automatic tracking.",
+                ),
+                io.Mask.Input(
+                    "mask",
+                    optional=True,
+                    tooltip="Replaces tracking. White restores the original, black keeps the refinement. Supply one mask or a batch in output coordinates.",
+                ),
+            ],
+            outputs=[
+                io.Video.Output(display_name="video"),
+                io.Image.Output(display_name="frames"),
+                io.Mask.Output(
+                    display_name="mask_preview",
+                    tooltip="Applied strength per frame, up to 512 pixels on the long edge.",
+                ),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, **kwargs):
+        return io.NodeOutput(*lips.protect(**kwargs))
+
+
+class OpenH3LoadCheckpoint(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3LoadCheckpoint",
+            display_name="Load Open H3 Checkpoint",
+            category=CATEGORY + "/advanced",
+            description="Select a saved refinement in output/open_h3_latents. Refresh node definitions for new files.",
+            inputs=[io.Combo.Input("checkpoint", options=["Choose a checkpoint", *checkpoints.filenames()])],
+            outputs=[io.Latent.Output(display_name="latent")],
+        )
+
+    @classmethod
+    def execute(cls, checkpoint):
+        return io.NodeOutput(checkpoints.load(checkpoint))
+
+
+class OpenH3VideoPrompt(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="OpenH3VideoPrompt",
+            display_name="Open H3 Video to Prompt",
+            category=CATEGORY,
+            description="Describe evenly spaced frames locally with a separate, generative Qwen3-VL model.",
+            inputs=[
+                io.MultiType.Input("draft", [io.Video, io.Image]),
+                io.Combo.Input(
+                    "caption_model",
+                    options=choices(
+                        "text_encoders",
+                        _is_caption_model,
+                        "qwen3vl_4b_bf16.safetensors",
+                    ),
+                ),
+                io.Int.Input(
+                    "frame_count",
+                    default=6,
+                    min=1,
+                    max=16,
+                    tooltip="Sample across the entire draft. More images require more memory.",
+                ),
+                io.Int.Input("max_tokens", default=192, min=32, max=1024, advanced=True),
+                io.String.Input(
+                    "instruction",
+                    default=caption.INSTRUCTION,
+                    multiline=True,
+                    dynamic_prompts=False,
+                    advanced=True,
+                ),
+            ],
+            outputs=[io.String.Output(display_name="prompt"), io.Image.Output(display_name="sampled_frames")],
+        )
+
+    @classmethod
+    def execute(cls, draft, caption_model, frame_count, max_tokens, instruction):
+        import nodes
+
+        caption_model = _loader_name("text_encoders", caption_model)
+        if not folder_paths.get_full_path("text_encoders", caption_model):
+            if other := _alternative("text_encoders", _is_caption_model):
+                raise FileNotFoundError(f"Missing {caption_model}. Select {other} in caption_model.")
+            raise FileNotFoundError("Install a full Qwen3-VL 2B, 4B or 8B model in models/text_encoders.")
+        frames = caption.keyframes(draft, frame_count)
+        (clip,) = nodes.CLIPLoader().load_clip(caption_model)
+        return io.NodeOutput(caption.describe(clip, frames, instruction, max_tokens), frames)

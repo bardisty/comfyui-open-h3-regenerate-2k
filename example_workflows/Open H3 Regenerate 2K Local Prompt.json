@@ -1,0 +1,659 @@
+{
+  "id": "f5ebc54b-a8d1-5a47-938c-7e8e7d4a8272",
+  "revision": 0,
+  "last_node_id": 7,
+  "last_link_id": 8,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadVideo",
+      "pos": [
+        50,
+        95
+      ],
+      "size": [
+        415,
+        320
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "file",
+          "type": "COMBO",
+          "widget": {
+            "name": "file"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            1,
+            2
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadVideo"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "file": ""
+      }
+    },
+    {
+      "id": 2,
+      "type": "OpenH3Loader",
+      "pos": [
+        585,
+        515
+      ],
+      "size": [
+        480,
+        150
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "base",
+          "type": "COMBO",
+          "widget": {
+            "name": "base"
+          },
+          "link": null
+        },
+        {
+          "name": "text_encoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "text_encoder"
+          },
+          "link": null
+        },
+        {
+          "name": "video_vae",
+          "type": "COMBO",
+          "widget": {
+            "name": "video_vae"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            3
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            4
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5
+          ],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3Loader",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax_h3_video_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "base": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "text_encoder": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "video_vae": "minimax_h3_video_vae_fp16.safetensors"
+      }
+    },
+    {
+      "id": 6,
+      "type": "OpenH3VideoPrompt",
+      "pos": [
+        585,
+        95
+      ],
+      "size": [
+        480,
+        210
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "draft",
+          "type": "VIDEO,IMAGE",
+          "link": 1
+        },
+        {
+          "name": "caption_model",
+          "type": "COMBO",
+          "widget": {
+            "name": "caption_model"
+          },
+          "link": null
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "widget": {
+            "name": "frame_count"
+          },
+          "link": null
+        },
+        {
+          "name": "max_tokens",
+          "type": "INT",
+          "widget": {
+            "name": "max_tokens"
+          },
+          "link": null
+        },
+        {
+          "name": "instruction",
+          "type": "STRING",
+          "widget": {
+            "name": "instruction"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": [
+            6,
+            7
+          ]
+        },
+        {
+          "name": "sampled_frames",
+          "type": "IMAGE",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3VideoPrompt",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "qwen3vl_4b_bf16.safetensors",
+        6,
+        192,
+        "These images are successive frames of a single video in chronological order. Write one concise paragraph in English as a video generation prompt. Describe the subjects, appearance, setting, motion in order, camera position and movement, lighting and visual style. Include readable lettering only if clearly visible. Avoid guessing names, brands, dates, intentions or other unseen details. Do not explain the task or mention frames. Return only the paragraph."
+      ],
+      "widgets_values_named": {
+        "caption_model": "qwen3vl_4b_bf16.safetensors",
+        "frame_count": 6,
+        "max_tokens": 192,
+        "instruction": "These images are successive frames of a single video in chronological order. Write one concise paragraph in English as a video generation prompt. Describe the subjects, appearance, setting, motion in order, camera position and movement, lighting and visual style. Include readable lettering only if clearly visible. Avoid guessing names, brands, dates, intentions or other unseen details. Do not explain the task or mention frames. Return only the paragraph."
+      }
+    },
+    {
+      "id": 7,
+      "type": "PreviewAny",
+      "pos": [
+        1215,
+        95
+      ],
+      "size": [
+        485,
+        260
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "widgets_values_named": {}
+    },
+    {
+      "id": 3,
+      "type": "OpenH3Regenerate",
+      "pos": [
+        1215,
+        495
+      ],
+      "size": [
+        485,
+        450
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "draft",
+          "type": "VIDEO,IMAGE",
+          "link": 2
+        },
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 3
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": 6
+        },
+        {
+          "name": "resolution",
+          "type": "COMBO",
+          "widget": {
+            "name": "resolution"
+          },
+          "link": null
+        },
+        {
+          "name": "sampler",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler"
+          },
+          "link": null
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "name": "draft_size",
+          "type": "COMBO",
+          "widget": {
+            "name": "draft_size"
+          },
+          "link": null
+        },
+        {
+          "name": "download_missing",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "download_missing"
+          },
+          "link": null
+        },
+        {
+          "name": "start_sigma",
+          "type": "FLOAT",
+          "widget": {
+            "name": "start_sigma"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "long_video",
+          "type": "COMBO",
+          "widget": {
+            "name": "long_video"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "checkpoint",
+          "type": "COMBO",
+          "widget": {
+            "name": "checkpoint"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "decoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "decoder"
+          },
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "framing",
+          "type": "COMBO",
+          "widget": {
+            "name": "framing"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "links": null,
+          "slot_index": 1
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": null,
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "OpenH3Regenerate",
+        "cnr_id": "open-h3-regenerate-2k"
+      },
+      "widgets_values": [
+        "A detailed cinematic shot with natural lighting and realistic motion.",
+        "768p",
+        "3 steps",
+        42,
+        "fixed",
+        "auto",
+        false,
+        0.0,
+        "auto",
+        "on failure",
+        "standard",
+        "preserve"
+      ],
+      "widgets_values_named": {
+        "prompt": "A detailed cinematic shot with natural lighting and realistic motion.",
+        "resolution": "768p",
+        "sampler": "3 steps",
+        "seed": 42,
+        "control_after_generate": "fixed",
+        "draft_size": "auto",
+        "download_missing": false,
+        "start_sigma": 0.0,
+        "long_video": "auto",
+        "checkpoint": "on failure",
+        "decoder": "standard",
+        "framing": "preserve"
+      }
+    },
+    {
+      "id": 4,
+      "type": "SaveVideo",
+      "pos": [
+        1800,
+        495
+      ],
+      "size": [
+        425,
+        345
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 8
+        },
+        {
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "name": "format",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "name": "format.codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec"
+          },
+          "link": null
+        },
+        {
+          "name": "codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/open_h3",
+        "auto",
+        "auto",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "video/open_h3",
+        "format": "auto",
+        "format.codec": "auto",
+        "codec": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [
+        50,
+        515
+      ],
+      "size": [
+        415,
+        345
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "showAdvanced": false,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "### Describe a draft locally\n\n1. Pick a video and a separate, full Qwen3-VL caption model, such as **qwen3vl_4b_bf16.safetensors** in **models/text_encoders**.\n2. Queue the workflow to send the description to FL2VA. The text preview shows what the caption model inferred from six frames.\n3. Check names, faces, lettering and motion. To correct the caption, disconnect the prompt wire and paste your edited version into the refiner.\n\nThe H3 32B conditioning model is still needed for refinement."
+      ],
+      "widgets_values_named": {
+        "text": "### Describe a draft locally\n\n1. Pick a video and a separate, full Qwen3-VL caption model, such as **qwen3vl_4b_bf16.safetensors** in **models/text_encoders**.\n2. Queue the workflow to send the description to FL2VA. The text preview shows what the caption model inferred from six frames.\n3. Check names, faces, lettering and motion. To correct the caption, disconnect the prompt wire and paste your edited version into the refiner.\n\nThe H3 32B conditioning model is still needed for refinement."
+      },
+      "title": "Quick start",
+      "color": "#263238",
+      "bgcolor": "#31414a"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      6,
+      0,
+      "VIDEO"
+    ],
+    [
+      2,
+      1,
+      0,
+      3,
+      0,
+      "VIDEO"
+    ],
+    [
+      3,
+      2,
+      0,
+      3,
+      1,
+      "MODEL"
+    ],
+    [
+      4,
+      2,
+      1,
+      3,
+      2,
+      "CLIP"
+    ],
+    [
+      5,
+      2,
+      2,
+      3,
+      3,
+      "VAE"
+    ],
+    [
+      6,
+      6,
+      0,
+      3,
+      4,
+      "STRING"
+    ],
+    [
+      7,
+      6,
+      0,
+      7,
+      0,
+      "STRING"
+    ],
+    [
+      8,
+      3,
+      0,
+      4,
+      0,
+      "VIDEO"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.62,
+      "offset": [
+        20,
+        25
+      ]
+    },
+    "linkExtensions": [
+      {
+        "id": 2,
+        "parentId": 2
+      }
+    ],
+    "reroutes": [
+      {
+        "id": 1,
+        "linkIds": [
+          2
+        ],
+        "pos": [
+          530,
+          417
+        ]
+      },
+      {
+        "id": 2,
+        "linkIds": [
+          2
+        ],
+        "pos": [
+          1090,
+          417
+        ],
+        "parentId": 1
+      }
+    ]
+  },
+  "version": 0.4
+}
