@@ -73,7 +73,12 @@ Compared with the [rdh9616](https://github.com/rdh9616/ComfyUI-Open-H3-Regenerat
 
 ## Installation
 
-To install with Git, run the following command from your ComfyUI directory.
+In **ComfyUI Manager**, search for **Open H3 Regenerate 2K** and click **Install** on the pack by **bardisty**.
+
+<details>
+<summary>Can't find it in Manager? Install with Git or a ZIP file</summary>
+
+To install with Git, run this command from your ComfyUI directory.
 
 ```sh
 git clone https://github.com/bardisty/comfyui-open-h3-regenerate-2k.git custom_nodes/open-h3-regenerate-2k
@@ -81,7 +86,9 @@ git clone https://github.com/bardisty/comfyui-open-h3-regenerate-2k.git custom_n
 
 To install without Git, choose **Code → Download ZIP** on GitHub. Extract the archive into `ComfyUI/custom_nodes/` and rename the extracted folder to `open-h3-regenerate-2k`. Check that `__init__.py` sits directly inside that folder.
 
-Restart ComfyUI. Search for **Open H3** or look under **video → Open H3**. Open the example workflows from ComfyUI's templates or drag the JSON files from `example_workflows/` onto the canvas.
+</details>
+
+Restart ComfyUI and refresh your browser. Search the node library for **Open H3** or look under **video → Open H3**. Open the example workflows from **Templates** or drag the JSON files from `example_workflows/` onto the canvas.
 
 ## Model downloads
 
