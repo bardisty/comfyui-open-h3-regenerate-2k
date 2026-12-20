@@ -24,6 +24,18 @@ class Weights(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_sizes_never_use_scientific_notation(self):
+        for size, expected in (
+            (4_150_873_216, "4.15 GB"),
+            (1_239_664_536, "1.24 GB"),
+            (999_600_000, "999.6 MB"),
+            (690_592_992, "690.6 MB"),
+            (26_800, "26.8 KB"),
+            (0, "0.0 KB"),
+        ):
+            with self.subTest(size=size):
+                self.assertEqual(weights.format_size(size), expected)
+
     def test_optional_files(self):
         keys = weights.required(True, upscale=False, sharp=0.0)
         self.assertEqual(set(keys), {"ic", "hyperflow", "silence"})

@@ -205,6 +205,13 @@ def disk_space(directory):
     return directory.stat().st_dev, shutil.disk_usage(directory).free
 
 
+def format_size(size):
+    for unit, scale, digits in (("GB", 1e9, 2), ("MB", 1e6, 1)):
+        if size >= scale:
+            return f"{size / scale:.{digits}f} {unit}"
+    return f"{size / 1e3:.1f} KB"
+
+
 def space_errors(missing, reserve=None):
     volumes = {}
     if reserve:
@@ -227,7 +234,7 @@ def download(key, path, progress=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(path.suffix + ".part")
     digest = hashlib.sha256()
-    logging.info("Downloading %s (%.3g MB)", asset.name, asset.size / 1e6)
+    logging.info("Downloading %s (%s)", asset.name, format_size(asset.size))
     if part.is_file() and part.stat().st_size == asset.size:
         _hash_file(part, digest, progress, asset.size)
     elif key == "curve":
@@ -419,9 +426,8 @@ def plan_install(keys, roots, allow_download=False, *, filenames=None):
         file_status(key, path)
     if missing and not allow_download:
         size = sum(ASSETS[key].size for key in missing)
-        size_label = f"{size / 1e9:.2f} GB" if size >= 1e9 else f"{size / 1e6:.3g} MB"
         raise FileNotFoundError(
-            f"Open H3 needs these files. Enable download_missing (~{size_label}) or install manually:\n"
+            f"Open H3 needs these files. Enable download_missing (~{format_size(size)}) or install manually:\n"
             + "\n".join(map(str, missing.values()))
         )
     return found, missing
@@ -465,9 +471,8 @@ def _setup(keys, roots, action, *, filenames=None, notify=None, progress=None, c
     if missing:
         total = sum(remaining(key, path) for key, path in missing.items())
         lines.extend(f"Missing   {path}" for path in missing.values())
-        amount = f"{total / 1e9:.2f} GB" if total >= 1e9 else f"{total / 1e6:.3g} MB"
         noun = "file" if len(missing) == 1 else "files"
-        lines.insert(0, f"{len(missing)} {noun} missing. Remaining download at least {amount}.")
+        lines.insert(0, f"{len(missing)} {noun} missing. Remaining download at least {format_size(total)}.")
     elif not problems:
         lines.insert(0, "All required files found.")
     if problems:
