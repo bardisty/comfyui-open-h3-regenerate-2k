@@ -1,4 +1,4 @@
-# Open H3 Regenerate on an RTX 5080
+# <img src="docs/images/icon-small.svg" width="26" height="26" alt=""> Open H3 Regenerate 2K on an RTX 5080
 
 These measurements cover two clips and one saved full-width 2K latent. Each setting ran once. They help choose a starting point, but content, model placement and other applications affect speed and memory.
 

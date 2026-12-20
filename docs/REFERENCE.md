@@ -1,4 +1,4 @@
-# Open H3 setup and reference
+# <img src="images/icon-small.svg" width="26" height="26" alt=""> Open H3 setup and reference
 
 [First run](../README.md#first-run) | [Model downloads](../README.md#model-downloads) | [Benchmarks](../BENCHMARKS.md)
 

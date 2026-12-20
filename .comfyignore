@@ -2,6 +2,8 @@
 .comfyignore
 .github/
 .gitignore
+*.local.*
+*.local/
 CHANGELOG.md
 README.md
 BENCHMARKS.md
