@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/images/banner.png" alt="Open H3 Regenerate 2K — Local video refinement for ComfyUI" width="840"></h1>
+<h1 align="center"><img src="docs/images/banner-readme.png" alt="Open H3 Regenerate 2K — Local video refinement for ComfyUI" width="840"></h1>
 
 <p align="center">
   <a href="#installation">Installation</a> &nbsp; | &nbsp;
