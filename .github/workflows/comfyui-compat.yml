@@ -92,7 +92,7 @@ jobs:
           python ComfyUI/main.py --cpu --disable-auto-launch --listen 127.0.0.1 --port 8188 > server.log 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
-          python pack/.github/comfyui-compat/check.py
+          python pack/.github/comfyui-compat/check.py --models-dir ComfyUI/models
       - name: Keep the server log and canvas on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

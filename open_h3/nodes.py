@@ -22,6 +22,10 @@ def _is_encoder(name):
     return "h3" in name and "32b" in name
 
 
+def _is_video_vae(name):
+    return "h3" in name and "video_vae" in name
+
+
 def _is_caption_model(name):
     return (
         "qwen3vl" in name.replace("-", "").replace("_", "")
@@ -31,16 +35,57 @@ def _is_caption_model(name):
     )
 
 
+MODEL_INPUTS = {
+    "base": ("diffusion_models", _is_base, ("fl2va", "ref2va")),
+    "text_encoder": ("text_encoders", _is_encoder, weights.ENCODERS),
+    "video_vae": ("vae", _is_video_vae, ("video_vae",)),
+    "caption_model": ("text_encoders", _is_caption_model, ("caption",)),
+}
+
+
 def _installed(category, include):
     names = [n for n in weights.model_filenames(category) if include(Path(n).name.lower())]
     return sorted(names, key=lambda n: (len(Path(n).parts), n))
 
 
-def choices(category, include, *defaults):
-    # ComfyUI validates the exact widget strings saved in examples before execute().
+def _preferred(keys, by_name):
+    return next((key for key in keys if weights.ASSETS[key].name in by_name), keys[0])
+
+
+def _encoder_input():
+    names = {Path(name).name.lower() for name in weights.model_filenames("text_encoders")}
+    return io.Combo.Input(
+        "encoder", options=list(weights.ENCODERS), default=_preferred(weights.ENCODERS, names)
+    )
+
+
+def _model_input(widget):
+    # ComfyUI uses the option list as its inventory when checking for missing models.
+    category, include, keys = MODEL_INPUTS[widget]
+    defaults = [weights.ASSETS[key].name for key in keys]
     installed = _installed(category, include)
-    installed.sort(key=lambda n: Path(n).name.lower() != defaults[0])
-    return installed + [name for name in defaults if name not in installed]
+    by_name = {Path(name).name.lower() for name in installed}
+    # Saved examples can address an installed file by basename even when it's in a subfolder.
+    aliases = [name for name in defaults if name in by_name and name not in installed]
+    preferred = weights.ASSETS[_preferred(keys, by_name)].name
+    installed.sort(key=lambda n: Path(n).name.lower() != preferred)
+    return io.Combo.Input(
+        widget, options=installed + aliases, default=installed[0] if installed else preferred
+    )
+
+
+def _validate_models(**values):
+    # Let execute() explain how to install the example weights. Keep the normal
+    # combo restriction for every other filename, including explicit subpaths.
+    for widget, value in values.items():
+        category, include, keys = MODEL_INPUTS[widget]
+        if value is None or any(value == weights.ASSETS[key].name for key in keys):
+            continue
+        if value not in _installed(category, include):
+            return (
+                f"Unknown {widget} file. Choose a file from models/{category}/ and refresh node definitions."
+            )
+    return True
 
 
 def _alternative(category, include):
@@ -63,32 +108,16 @@ class OpenH3Loader(io.ComfyNode):
             category=CATEGORY,
             description="Load a pruned MiniMax H3 base, Qwen3-VL and the video VAE. Use Ref2VA for IC or FL2VA for standard.",
             inputs=[
-                io.Combo.Input(
-                    "base",
-                    options=choices(
-                        "diffusion_models",
-                        _is_base,
-                        weights.ASSETS["fl2va"].name,
-                        weights.ASSETS["ref2va"].name,
-                    ),
-                ),
-                io.Combo.Input(
-                    "text_encoder",
-                    options=choices(
-                        "text_encoders", _is_encoder, *(weights.ASSETS[key].name for key in weights.ENCODERS)
-                    ),
-                ),
-                io.Combo.Input(
-                    "video_vae",
-                    options=choices(
-                        "vae",
-                        lambda n: "h3" in n and "video_vae" in n,
-                        weights.ASSETS["video_vae"].name,
-                    ),
-                ),
+                _model_input("base"),
+                _model_input("text_encoder"),
+                _model_input("video_vae"),
             ],
             outputs=[io.Model.Output(), io.Clip.Output(), io.Vae.Output()],
         )
+
+    @classmethod
+    def validate_inputs(cls, base=None, text_encoder=None, video_vae=None):
+        return _validate_models(base=base, text_encoder=text_encoder, video_vae=video_vae)
 
     @classmethod
     def execute(cls, base, text_encoder, video_vae):
@@ -142,7 +171,7 @@ class OpenH3DownloadModels(io.ComfyNode):
             is_output_node=True,
             inputs=[
                 io.Combo.Input("variant", options=["FL2VA", "Ref2VA IC", "both"]),
-                io.Combo.Input("encoder", options=list(weights.ENCODERS)),
+                _encoder_input(),
                 io.Boolean.Input(
                     "fast_decoder", default=False, tooltip="Include the optional 6.47 GB decoder."
                 ),
@@ -295,7 +324,7 @@ class OpenH3Preflight(io.ComfyNode):
                     tooltip="2 or 3 steps selects FL2VA. up3, up4 and hf8 select Ref2VA IC.",
                 ),
                 io.Combo.Input("resolution", options=list(pipeline.TARGETS), default="768p"),
-                io.Combo.Input("encoder", options=list(weights.ENCODERS)),
+                _encoder_input(),
                 framing_input(),
                 io.Combo.Input(
                     "draft_size", options=["auto", *pipeline.DRAFTS], advanced=True, optional=True
@@ -645,14 +674,7 @@ class OpenH3VideoPrompt(io.ComfyNode):
             description="Describe evenly spaced frames locally with a separate, generative Qwen3-VL model.",
             inputs=[
                 io.MultiType.Input("draft", [io.Video, io.Image]),
-                io.Combo.Input(
-                    "caption_model",
-                    options=choices(
-                        "text_encoders",
-                        _is_caption_model,
-                        "qwen3vl_4b_bf16.safetensors",
-                    ),
-                ),
+                _model_input("caption_model"),
                 io.Int.Input(
                     "frame_count",
                     default=6,
@@ -671,6 +693,10 @@ class OpenH3VideoPrompt(io.ComfyNode):
             ],
             outputs=[io.String.Output(display_name="prompt"), io.Image.Output(display_name="sampled_frames")],
         )
+
+    @classmethod
+    def validate_inputs(cls, caption_model=None):
+        return _validate_models(caption_model=caption_model)
 
     @classmethod
     def execute(cls, draft, caption_model, frame_count, max_tokens, instruction):

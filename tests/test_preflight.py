@@ -297,9 +297,14 @@ class Examples(unittest.TestCase):
 
     def test_setup_and_starters_are_safe_to_queue(self):
         setup = self.workflow("Download Open H3 Models")
-        self.assertEqual(setup["OpenH3DownloadModels"]["widgets_values"], ["FL2VA", "nvfp4", False, "check"])
+        self.assertEqual(
+            setup["OpenH3DownloadModels"]["widgets_values"],
+            {"variant": "FL2VA", "fast_decoder": False, "action": "check"},
+        )
         self.assertIn("PreviewAny", setup)
-        self.assertIn("PreviewAny", self.workflow("Open H3 Preflight"))
+        preflight = self.workflow("Open H3 Preflight")
+        self.assertNotIn("encoder", preflight["OpenH3Preflight"]["widgets_values_named"])
+        self.assertIn("PreviewAny", preflight)
         for suffix in ("", " IC"):
             nodes = self.workflow("Open H3 Regenerate 2K" + suffix)
             settings = nodes["OpenH3Regenerate" + suffix.strip()]["widgets_values_named"]

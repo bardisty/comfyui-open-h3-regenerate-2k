@@ -62,7 +62,7 @@ Choose this pack to refine an existing clip. [rdh9616's pack](https://github.com
 | [Longer videos](docs/REFERENCE.md#longer-videos) | One pass or overlapping windows | Trim to `max_frames` | Set before the node |
 | [Video captioning](docs/REFERENCE.md#optional-video-captioning) | Local Qwen3-VL | OpenAI-compatible vision server | Handled separately |
 | Latent upscaling | Native ComfyUI upscaler | Separate upscaler pack | Supply an upscaled latent |
-| [Model setup](#model-downloads) | Built-in downloader or manual | Manual | Automatic adapter downloads, manual base setup |
+| [Model setup](#model-downloads) | Built-in downloader, ComfyUI download links or manual | Manual | Automatic adapter downloads, manual base setup |
 | [Motion guidance](docs/REFERENCE.md#experimental-motion-guidance) | Experimental, off by default | Not documented | Not documented |
 | [Decode recovery](docs/REFERENCE.md#recover-a-video) | Reload a saved latent | Reload a saved latent | Handled after sampling |
 | [Fast decoder](docs/REFERENCE.md#optional-fast-decoder) | StreamRender with VAE fallback | StreamRender with optional VAE fallback | Choose your own decoder |
@@ -73,7 +73,12 @@ Compared with the [rdh9616](https://github.com/rdh9616/ComfyUI-Open-H3-Regenerat
 
 ## Installation
 
-To install with Git, run the following command from your ComfyUI directory.
+In **ComfyUI Manager**, search for **Open H3 Regenerate 2K** and click **Install** on the pack by **bardisty**.
+
+<details>
+<summary>Can't find it in Manager? Install with Git or a ZIP file</summary>
+
+To install with Git, run this command from your ComfyUI directory.
 
 ```sh
 git clone https://github.com/bardisty/comfyui-open-h3-regenerate-2k.git custom_nodes/open-h3-regenerate-2k
@@ -81,12 +86,18 @@ git clone https://github.com/bardisty/comfyui-open-h3-regenerate-2k.git custom_n
 
 To install without Git, choose **Code → Download ZIP** on GitHub. Extract the archive into `ComfyUI/custom_nodes/` and rename the extracted folder to `open-h3-regenerate-2k`. Check that `__init__.py` sits directly inside that folder.
 
-Restart ComfyUI. Search for **Open H3** or look under **video → Open H3**. Open the example workflows from ComfyUI's templates or drag the JSON files from `example_workflows/` onto the canvas.
+</details>
+
+Restart ComfyUI and refresh your browser. Search the node library for **Open H3** or look under **video → Open H3**. Open the example workflows from **Templates** or drag the JSON files from `example_workflows/` onto the canvas.
 
 ## Model downloads
 
+For a complete install, use **Download Open H3 Models**. If you open a render example first, ComfyUI can offer the missing base model, text encoder and video VAE. [Local Prompt](docs/REFERENCE.md#optional-video-captioning) also offers its separate caption model.
+
+Even after **Download All**, run setup for the adapters and upscaler. It reuses files already in your [model folders](docs/REFERENCE.md#base-files).
+
 1. Open [Download Open H3 Models](example_workflows/Download%20Open%20H3%20Models.json). Choose `FL2VA`, `Ref2VA IC` or `both`. Leave **fast_decoder** off for your first run.
-2. Keep **encoder** at `nvfp4` for a new installation. If you already have the H3 32B INT8 text encoder, select `int8` to skip the 15.7 GB NVFP4 download.
+2. Check **encoder**. New installations default to `nvfp4`. If you have the H3 32B INT8 encoder alone, the examples select `int8` automatically and skip the 15.7 GB NVFP4 download.
 3. Queue with **action** set to `check`. **Preview as Text** lists installed files, missing files and remaining download size. It warns if a drive is short on space. Check mode works offline.
 4. If anything is missing, choose `download missing` and queue again. This fetches the base model, text encoder, video VAE, adapters and upscaler from Hugging Face. Queue again after an interruption to resume.
 5. Refresh node definitions or restart ComfyUI. To check the SHA-256 hashes of installed files, set **action** to `verify` and queue again. Turn on **fast_decoder** to include [StreamRender](docs/REFERENCE.md#optional-fast-decoder).
@@ -96,7 +107,7 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 ## First run
 
 1. Open [Standard](example_workflows/Open%20H3%20Regenerate%202K.json) or [IC](example_workflows/Open%20H3%20Regenerate%202K%20IC.json) to match the model you installed. Both work without MiniMax H3 Pro.
-2. Choose a short clip in **Load Video**, or upload the [five-second hummingbird draft](docs/examples/hummingbird.mp4). **Load Open H3 Models** finds the example filenames in subfolders. If you installed the INT8 encoder, select it in **text_encoder**.
+2. Choose a short clip in **Load Video**, or upload the [five-second hummingbird draft](docs/examples/hummingbird.mp4). **Load Open H3 Models** finds the example filenames in subfolders. If you have both encoders, it defaults to NVFP4. Use **text_encoder** to switch.
 3. Describe the subject and movement, for example “A hummingbird slowly lifts its bill. Sunlight catches its green and orange feathers.” You can also paste the original prompt or leave it blank for IC.
 4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/`.
 5. Check the motion and fine detail. Keep the seed fixed and try `1080p` or `2K` when you're happy with the result.
@@ -107,7 +118,7 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 
 ## Hummingbird demos
 
-These workflows use [MiniMax H3 Pro](https://github.com/bardisty/comfyui-minimax-h3-pro) for Fast Sampling. Install it and [download the matching model with the NVFP4 encoder](#model-downloads). Each workflow loads the bundled clip and prompt directly. Open one and queue it.
+These workflows use [MiniMax H3 Pro](https://github.com/bardisty/comfyui-minimax-h3-pro) for Fast Sampling. Install it and [download the matching model](#model-downloads). Each workflow loads the bundled clip and prompt directly. The measured runs below used the NVFP4 encoder.
 
 | Workflow | Settings | Observed render time |
 | --- | --- | --- |

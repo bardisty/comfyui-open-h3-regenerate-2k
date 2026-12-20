@@ -67,15 +67,13 @@
         "Node name for S&R": "OpenH3DownloadModels",
         "cnr_id": "open-h3-regenerate-2k"
       },
-      "widgets_values": [
-        "FL2VA",
-        "nvfp4",
-        false,
-        "check"
-      ],
+      "widgets_values": {
+        "variant": "FL2VA",
+        "fast_decoder": false,
+        "action": "check"
+      },
       "widgets_values_named": {
         "variant": "FL2VA",
-        "encoder": "nvfp4",
         "fast_decoder": false,
         "action": "check"
       }
@@ -136,10 +134,10 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "### Install Open H3 models\n\nChoose FL2VA, Ref2VA IC or both. Keep **nvfp4**. If you have the H3 32B INT8 encoder, select **int8** to skip the 15.7 GB download.\n\nQueue with **check**, then **download missing** if needed. Refresh node definitions.\n\nTo verify StreamRender, enable **fast_decoder** and queue with **verify**."
+        "### Install Open H3 models\n\nChoose FL2VA, Ref2VA IC or both. Keep **nvfp4** for a new install. If only the INT8 encoder is installed, **int8** is selected automatically.\n\nQueue with **check**, then **download missing** if needed. Refresh node definitions.\n\nTo verify StreamRender, enable **fast_decoder** and queue with **verify**."
       ],
       "widgets_values_named": {
-        "text": "### Install Open H3 models\n\nChoose FL2VA, Ref2VA IC or both. Keep **nvfp4**. If you have the H3 32B INT8 encoder, select **int8** to skip the 15.7 GB download.\n\nQueue with **check**, then **download missing** if needed. Refresh node definitions.\n\nTo verify StreamRender, enable **fast_decoder** and queue with **verify**."
+        "text": "### Install Open H3 models\n\nChoose FL2VA, Ref2VA IC or both. Keep **nvfp4** for a new install. If only the INT8 encoder is installed, **int8** is selected automatically.\n\nQueue with **check**, then **download missing** if needed. Refresh node definitions.\n\nTo verify StreamRender, enable **fast_decoder** and queue with **verify**."
       },
       "title": "Quick start",
       "color": "#263238",

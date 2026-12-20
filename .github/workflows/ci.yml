@@ -13,9 +13,14 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.notes.outputs.tag }}
+      summary: ${{ steps.notes.outputs.summary }}
+      publish: ${{ steps.notes.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -26,6 +31,13 @@ jobs:
       - run: ruff format --check .
       - name: Check the registry package and workflow metadata
         run: python .github/scripts/check_package.py
+      - name: Test the release checks
+        run: python -m unittest discover -s .github/scripts -v
+      - name: Validate release notes and detect a new version on main
+        id: notes
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: python .github/scripts/release.py
 
   tests:
     name: Unit tests (Python ${{ matrix.python }})
@@ -54,3 +66,54 @@ jobs:
 
   compatibility:
     uses: ./.github/workflows/comfyui-compat.yml
+
+  publish:
+    name: Publish to the Comfy Registry
+    needs: [checks, tests, compatibility]
+    if: >-
+      github.repository == 'bardisty/comfyui-open-h3-regenerate-2k' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.checks.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Already published
+        if: needs.checks.outputs.publish == 'false'
+        run: echo "This version is already on the registry."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.checks.outputs.publish == 'true'
+        with:
+          persist-credentials: false
+      - name: Publish the tested commit
+        if: needs.checks.outputs.publish == 'true'
+        uses: Comfy-Org/publish-node-action@d2366e7abb6ab16f3bb03e3520ae25c8cf749bc9
+        env:
+          COMFY_NODE_CHANGELOG: ${{ needs.checks.outputs.summary }}
+        with:
+          skip_checkout: "true"
+          personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
+
+  release:
+    name: Create the GitHub release
+    needs: [checks, publish]
+    if: needs.publish.result == 'success' && needs.checks.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/release.py
+      - name: Tag the same commit and attach its release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.checks.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists."
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Open H3 Regenerate 2K $TAG" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi

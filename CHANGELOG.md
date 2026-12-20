@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.1.0
+
+Refine an existing video up to 4K with FL2VA or Ref2VA IC. Check the clip and available disk space before rendering, keep the original framing and soundtrack, and recover a saved render if decoding fails.
+
+### First run
+
+- Open **Download Open H3 Models** for a complete install. ComfyUI also offers direct downloads for missing loader files in the examples. If INT8 is your only H3 32B text encoder, the examples select it automatically and skip the 15.7 GB NVFP4 download.
+- Start with **Open H3 Regenerate 2K** for short shots or **Open H3 Regenerate 2K IC** for clips with at least 113 frames at 24 fps. Both start at 768p. Output is always 24 fps.
+- Try the bundled hummingbird clip in either starter workflow. The two ready-to-run hummingbird demos use [MiniMax H3 Pro](https://github.com/bardisty/comfyui-minimax-h3-pro) for fast sampling.
+
+### Refinement and recovery
+
+- Choose 768p, 1080p, 2K or 4K. Adjust how much FL2VA redraws or use IC to keep movement and faces closer to the source.
+- Check frame count, audio, output dimensions, estimated passes and disk space with **Open H3 Preflight**. Longer videos use overlapping passes.
+- Try a different decoder on saved latents or use **Open H3 Recover Video** to resume after a decoding failure.
+
+[Installation and examples](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/tree/v0.1.0#installation) | [Benchmarks](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/blob/v0.1.0/BENCHMARKS.md)
