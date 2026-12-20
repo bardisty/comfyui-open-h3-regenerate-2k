@@ -8,7 +8,7 @@ import torch
 
 from . import pipeline, weights
 from .progress import stage
-from .video import FPS, MAX_SINGLE, WINDOW, output_count, temporary_bytes, window_starts
+from .video import FPS, MAX_SINGLE, WINDOW, output_count, temporary_bytes, window_count
 
 
 def model_roots(keys):
@@ -191,7 +191,7 @@ def render_report(
     count = output_count(frames, fps, ic)
     size, stages, target, output = pipeline.geometry(resolution, draft_size, ic, source, framing)
     length = pipeline.choose_length(count, long_video, target, size if ic else None)
-    passes = len(window_starts(count)) if count > length else 1
+    passes = window_count(count) if count > length else 1
     strength = pipeline.schedule(sampler, start_sigma)[0]
     guide = motion_guidance and size != target
     temp = temporary_bytes(count, length, output, target, guide)

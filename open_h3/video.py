@@ -107,12 +107,17 @@ def pass_length(count, mode, target, reference, available, ram):
     return length if available >= vram_needed and ram >= ram_needed else WINDOW
 
 
+def window_count(count):
+    """Count passes without listing them. A damaged frame rate can imply billions."""
+    return 1 + max(0, -((WINDOW - count) // STRIDE))
+
+
 def window_starts(count):
     """Spread full windows evenly so the tail always has real context."""
     if count <= WINDOW:
         return [0]
     span = count - WINDOW
-    gaps = math.ceil(span / STRIDE)
+    gaps = window_count(count) - 1
     return [round(i * span / gaps) for i in range(gaps + 1)]
 
 

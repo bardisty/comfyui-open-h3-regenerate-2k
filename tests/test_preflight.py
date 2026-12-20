@@ -66,6 +66,17 @@ class Preflight(unittest.TestCase):
         report = preflight.render_report(self.frames, "up4", "2K", "nvfp4", motion_guidance=0.7)
         self.assertIn("5.49 GB on disk", report)
 
+    def test_extreme_frame_rate_reports_passes_without_listing_them(self):
+        # A 3 KB MP4 can declare one frame every 26 years.
+        clip = ((64, 64), 1, Fraction(1, 819_208_192), "none")
+        with (
+            patch.object(preflight, "clip_info", return_value=clip),
+            patch.object(preflight, "window_starts", create=True, side_effect=AssertionError),
+        ):
+            report = preflight.render_report(None, "3 steps", "768p", "nvfp4")
+        self.assertIn("163841639 x 124 internal frames", report)
+        self.assertIn("Insufficient temporary space", report)
+
     def test_crop_warning_and_invalid_settings(self):
         report = preflight.render_report(self.frames, "3 steps", "768p", "nvfp4", framing="center crop")
         self.assertIn("1344 x 768", report)
