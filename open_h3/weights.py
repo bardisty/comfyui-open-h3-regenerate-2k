@@ -66,6 +66,13 @@ ASSETS = {
         "bc2ced0fbea64757fa9acddccfc0b3f4819d1dcf1da6c124d690d368be283923",
         "text_encoders",
     ),
+    "caption": Asset(
+        "Comfy-Org/Qwen3-VL/resolve/6676014092425d9eb192d4f2974b5f04d5d6ca02/"
+        "text_encoders/qwen3vl_4b_bf16.safetensors",
+        8875719384,
+        "36f3ff447ef59201722e8f9ce6020c9819fdcfba6aa2608c4e09b1c0ce114e34",
+        "text_encoders",
+    ),
     "video_vae": Asset(
         f"{COMFY}/vae/minimax_h3_video_vae_fp16.safetensors",
         5207808496,

@@ -1,7 +1,9 @@
 """Run model-free checks against an isolated ComfyUI installation on CPU."""
 
+import argparse
 import json
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -12,6 +14,8 @@ from playwright.sync_api import sync_playwright
 URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188")
 EXAMPLES = Path(__file__).resolve().parents[2] / "example_workflows"
 EXTERNAL = {"MiniMaxH3ProFastSampling", "MarkdownNote"}
+NVFP4 = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+INT8 = "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
 
 
 def request(path, body=None):
@@ -93,7 +97,24 @@ def check_reports():
         print(report)
 
 
-def check_canvas(browser, graphs, vue_nodes):
+def check_downloads(page, name, graph, installed):
+    expected = []
+    for node in graph["nodes"]:
+        for model in node["properties"].get("models", []):
+            # Both encoder links travel with the loader. Only the selected one is needed.
+            if model["name"] == INT8 or (installed and model["name"] == NVFP4):
+                continue
+            expected.append([model["name"], model["url"]])
+    button = page.get_by_test_id("error-overlay-download-all-models")
+    if expected:
+        button.click(timeout=10000)
+    else:
+        assert not button.is_visible(), name
+    requested = page.evaluate("() => window.requestedModels.splice(0)")
+    assert sorted(requested) == sorted(expected), (name, requested, expected)
+
+
+def check_canvas(browser, graphs, vue_nodes, installed=None):
     page = browser.new_page()
 
     def settings(route):
@@ -108,6 +129,19 @@ def check_canvas(browser, graphs, vue_nodes):
         route.fulfill(response=response, json=values)
 
     page.route("**/api/settings", settings)
+    # Exercise ComfyUI's real Download All action without transferring any weights.
+    page.context.route("https://huggingface.co/**", lambda route: route.abort())
+    page.add_init_script("""
+        window.requestedModels = [];
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+            if (this.download) {
+                window.requestedModels.push([this.download, this.href]);
+                return;
+            }
+            return click.call(this);
+        };
+    """)
     try:
         page.goto(URL)
         page.wait_for_function(
@@ -115,9 +149,6 @@ def check_canvas(browser, graphs, vue_nodes):
             timeout=120000,
         )
         for name, graph in graphs.items():
-            # These three graphs require a separate node pack. Their Open H3 inputs are checked above.
-            if any(n["type"] == "MiniMaxH3ProFastSampling" for n in graph["nodes"]):
-                continue
             result = page.evaluate(
                 """async ([data, name]) => {
                     const {app} = window;
@@ -134,11 +165,17 @@ def check_canvas(browser, graphs, vue_nodes):
             assert {n["type"] for n in result} == set(expected), name
             for node in result:
                 saved = expected[node["type"]]
+                widgets = node["widgets"]
+                if node["type"] == "OpenH3Loader":
+                    assert widgets["text_encoder"] == (installed or NVFP4), (name, widgets)
+                if node["type"] in {"OpenH3DownloadModels", "OpenH3Preflight"}:
+                    assert widgets["encoder"] == ("int8" if installed else "nvfp4"), (name, widgets)
                 assert node["links"] == [i["name"] for i in saved["inputs"] if i["link"] is not None], name
                 for key, value in saved["widgets_values_named"].items():
                     actual = node["widgets"].get(key)
                     assert actual == value, (name, node["type"], key, value, actual)
-            print(f"Loaded {name}, Vue nodes = {vue_nodes}")
+            check_downloads(page, name, graph, installed)
+            print(f"Loaded {name}, Vue nodes = {vue_nodes}, INT8 installed = {bool(installed)}")
     except Exception:
         page.screenshot(path="canvas.png")
         raise
@@ -147,14 +184,34 @@ def check_canvas(browser, graphs, vue_nodes):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--models-dir", type=Path, help="Isolated ComfyUI models folder for the INT8 fixture")
+    args = parser.parse_args()
     graphs = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(EXAMPLES.glob("*.json"))}
-    check_schemas(wait_for_server(), graphs)
+    info = wait_for_server()
+    check_schemas(info, graphs)
+    if "MiniMaxH3ProFastSampling" not in info:
+        # A missing custom node takes precedence over the download prompt.
+        graphs = {
+            name: graph
+            for name, graph in graphs.items()
+            if all(n["type"] != "MiniMaxH3ProFastSampling" for n in graph["nodes"])
+        }
     check_reports()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=os.getenv("CHROME_CHANNEL"))
         try:
             for vue_nodes in (False, True):
                 check_canvas(browser, graphs, vue_nodes)
+            if args.models_dir:
+                # Only the inventory is read. No prompt with this placeholder is ever queued.
+                encoders = args.models_dir.resolve() / "text_encoders"
+                encoders.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=encoders) as folder:
+                    fixture = Path(folder, INT8)
+                    fixture.touch()
+                    for vue_nodes in (False, True):
+                        check_canvas(browser, graphs, vue_nodes, str(fixture.relative_to(encoders)))
         finally:
             browser.close()
 

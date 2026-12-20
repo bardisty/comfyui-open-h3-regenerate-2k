@@ -13,6 +13,51 @@ from open_h3 import weights
 ROOT = Path(__file__).parents[1]
 
 
+class WorkflowDownloads(unittest.TestCase):
+    def test_examples_link_only_their_loader_models(self):
+        for path in (ROOT / "example_workflows").glob("*.json"):
+            graph = json.loads(path.read_text(encoding="utf-8"))
+            self.assertFalse(graph.get("models"), path.name)
+            for node in graph["nodes"]:
+                kind = node["type"]
+                with self.subTest(workflow=path.name, node=kind):
+                    saved = node["widgets_values_named"]
+                    keys = []
+                    if kind == "OpenH3Loader":
+                        base = "ref2va" if "ref2va" in saved["base"] else "fl2va"
+                        keys = [base, *weights.ENCODERS, "video_vae"]
+                        self.assertEqual(
+                            saved,
+                            {
+                                "base": weights.ASSETS[base].name,
+                                "video_vae": weights.ASSETS["video_vae"].name,
+                            },
+                        )
+                    elif kind == "OpenH3VideoPrompt":
+                        keys = ["caption"]
+                        self.assertEqual(saved["caption_model"], weights.ASSETS["caption"].name)
+                    elif kind == "VAELoader":
+                        keys = ["video_vae"]
+                        self.assertEqual(saved["vae_name"], weights.ASSETS["video_vae"].name)
+                    if kind in {"OpenH3Loader", "OpenH3DownloadModels", "OpenH3Preflight"}:
+                        self.assertEqual(node["widgets_values"], saved)
+                        self.assertNotIn("encoder", saved)
+                    models = node["properties"].get("models", [])
+                    self.assertCountEqual(
+                        models,
+                        [
+                            {
+                                "name": asset.name,
+                                "directory": asset.category,
+                                "url": asset.url,
+                                "hash_type": "SHA256",
+                                "hash": asset.sha256,
+                            }
+                            for asset in (weights.ASSETS[key] for key in keys)
+                        ],
+                    )
+
+
 class NodeInputs(unittest.TestCase):
     def setUp(self):
         self.files = {}
@@ -32,23 +77,25 @@ class NodeInputs(unittest.TestCase):
 
     def test_clean_install_accepts_every_example_and_explains_missing_weights(self):
         loader = self.nodes.OpenH3Loader
-        options = {field.name: field.options for field in loader.define_schema().inputs}
-        self.assertEqual(options["base"], [weights.ASSETS[key].name for key in ("fl2va", "ref2va")])
-        self.assertEqual(options["text_encoder"], [weights.ASSETS[k].name for k in weights.ENCODERS])
+        fields = loader.define_schema().inputs
+        self.assertTrue(all(field.options == [] for field in fields))
+        defaults = {field.name: field.default for field in fields}
+        self.assertEqual(defaults["text_encoder"], weights.ASSETS["nvfp4"].name)
+        self.assertEqual(self.nodes._encoder_input().default, "nvfp4")
         for path in (ROOT / "example_workflows").glob("*.json"):
             for node in json.loads(path.read_text(encoding="utf-8"))["nodes"]:
                 if node["type"] != "OpenH3Loader":
                     continue
-                settings = node["widgets_values_named"]
-                for key, name in settings.items():
-                    self.assertIn(name, options[key], path.name)
+                self.assertNotIn("text_encoder", node["widgets_values_named"])
+                settings = defaults | node["widgets_values_named"]
+                self.assertIs(loader.validate_inputs(**settings), True, path.name)
                 with (
                     patch.dict(sys.modules, {"nodes": Mock()}),
                     self.assertRaisesRegex(FileNotFoundError, "Run Download Open H3 Models"),
                 ):
                     loader.execute(**settings)
 
-    def test_partial_installs_keep_both_variants_and_encoders(self):
+    def test_partial_installs_only_advertise_files_on_disk(self):
         loader = self.nodes.OpenH3Loader
         fl, ic, nv, int8, vae = (
             weights.ASSETS[key].name for key in ("fl2va", "ref2va", "nvfp4", "int8", "video_vae")
@@ -60,11 +107,11 @@ class NodeInputs(unittest.TestCase):
         ):
             with self.subTest(missing=missing), patch.dict(sys.modules, {"nodes": Mock()}):
                 self.files.update(diffusion_models=bases, text_encoders=encoders, vae=[vae])
-                options = {field.name: field.options for field in loader.define_schema().inputs}
-                self.assertCountEqual(options["base"], [fl, ic])
-                self.assertCountEqual(options["text_encoder"], [nv, int8])
-                self.assertEqual(options["base"][0], bases[0])
-                self.assertEqual(options["text_encoder"][0], encoders[0])
+                fields = {field.name: field for field in loader.define_schema().inputs}
+                self.assertEqual(fields["base"].options, bases)
+                self.assertEqual(fields["text_encoder"].options, encoders)
+                self.assertEqual(fields["text_encoder"].default, encoders[0])
+                self.assertIs(loader.validate_inputs(*missing, vae), True)
                 with self.assertRaisesRegex(FileNotFoundError, "Run Download Open H3 Models") as error:
                     loader.execute(*missing, vae)
                 if missing[0] in bases:
@@ -72,6 +119,27 @@ class NodeInputs(unittest.TestCase):
                 else:
                     workflow = "Ref2VA IC" if ic in bases else "FL2VA"
                     self.assertIn(f"open a {workflow} workflow", str(error.exception))
+
+    def test_templates_prefer_nvfp4_then_installed_int8_including_subfolders(self):
+        nv = weights.ASSETS["nvfp4"].name
+        int8 = str(Path("H3") / weights.ASSETS["int8"].name)
+        for installed, file, key in (([int8], int8, "int8"), ([int8, nv], nv, "nvfp4")):
+            with self.subTest(installed=installed):
+                self.files["text_encoders"] = installed
+                encoder = self.nodes.OpenH3Loader.define_schema().inputs[1]
+                self.assertEqual(encoder.default, file)
+                self.assertEqual(self.nodes._encoder_input().default, key)
+                self.assertIs(self.nodes.OpenH3Loader.validate_inputs(text_encoder=int8), True)
+
+    def test_validation_rejects_unknown_files_and_mismatched_model_types(self):
+        loader = self.nodes.OpenH3Loader
+        caption = self.nodes.OpenH3VideoPrompt
+        self.files["text_encoders"] = [weights.ASSETS["caption"].name]
+        self.assertIsInstance(loader.validate_inputs(text_encoder=weights.ASSETS["caption"].name), str)
+        self.assertIsInstance(loader.validate_inputs(base="../other.safetensors"), str)
+        self.assertIsInstance(loader.validate_inputs(video_vae=weights.ASSETS["fl2va"].name), str)
+        self.assertIsInstance(caption.validate_inputs(weights.ASSETS["int8"].name), str)
+        self.assertIs(caption.validate_inputs(weights.ASSETS["caption"].name), True)
 
     def test_nested_alternatives_do_not_suggest_an_incompatible_base_or_caption_encoder(self):
         base = str(Path("extra") / "minimax_h3_fl2va_pruned_fp16.safetensors")
@@ -114,7 +182,7 @@ class NodeInputs(unittest.TestCase):
         caption = self.nodes.OpenH3VideoPrompt.define_schema().inputs[1]
         self.assertCountEqual(caption.options, [*names, "qwen3vl_4b_bf16.safetensors"])
         encoder = self.nodes.OpenH3Loader.define_schema().inputs[1]
-        self.assertEqual(encoder.options, [weights.ASSETS[k].name for k in weights.ENCODERS])
+        self.assertEqual(encoder.options, [weights.ASSETS["nvfp4"].name])
 
     def test_local_prompt_example_resolves_its_saved_caption_model(self):
         example = ROOT / "example_workflows" / "Open H3 Regenerate 2K Local Prompt.json"
@@ -139,7 +207,7 @@ class NodeInputs(unittest.TestCase):
             load.reset_mock()
             other = "qwen3vl_8b_bf16.safetensors"
             self.files["text_encoders"] = [other]
-            self.assertEqual(caption.define_schema().inputs[1].options, [other, name])
+            self.assertEqual(caption.define_schema().inputs[1].options, [other])
             with self.assertRaisesRegex(FileNotFoundError, f"Select {other}"):
                 caption.execute(draft=Mock(), **settings)
             load.assert_not_called()

@@ -172,22 +172,20 @@
         "Node name for S&R": "OpenH3Preflight",
         "cnr_id": "open-h3-regenerate-2k"
       },
-      "widgets_values": [
-        "3 steps",
-        "768p",
-        "nvfp4",
-        "preserve",
-        "auto",
-        "auto",
-        "standard",
-        0.0,
-        1.0,
-        0.0
-      ],
+      "widgets_values": {
+        "sampler": "3 steps",
+        "resolution": "768p",
+        "framing": "preserve",
+        "draft_size": "auto",
+        "long_video": "auto",
+        "decoder": "standard",
+        "start_sigma": 0.0,
+        "sharp": 1.0,
+        "motion_guidance": 0.0
+      },
       "widgets_values_named": {
         "sampler": "3 steps",
         "resolution": "768p",
-        "encoder": "nvfp4",
         "framing": "preserve",
         "draft_size": "auto",
         "long_video": "auto",

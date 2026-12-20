@@ -6,7 +6,7 @@ Refine an existing video up to 4K with FL2VA or Ref2VA IC. Check the clip and av
 
 ### First run
 
-- Open **Download Open H3 Models** and choose one model family. If you already have the H3 32B INT8 text encoder, select `int8` to skip the 15.7 GB NVFP4 download.
+- Open **Download Open H3 Models** for a complete install. ComfyUI also offers direct downloads for missing loader files in the examples. If INT8 is your only H3 32B text encoder, the examples select it automatically and skip the 15.7 GB NVFP4 download.
 - Start with **Open H3 Regenerate 2K** for short shots or **Open H3 Regenerate 2K IC** for clips with at least 113 frames at 24 fps. Both start at 768p. Output is always 24 fps.
 - Try the bundled hummingbird clip in either starter workflow. The two ready-to-run hummingbird demos use [MiniMax H3 Pro](https://github.com/bardisty/comfyui-minimax-h3-pro) for fast sampling.
 

@@ -12,7 +12,9 @@ Install **three files** under `ComfyUI/models/`. If you already use [Comfy-Org's
 | `text_encoders/` | [Qwen3-VL 32B H3 NVFP4](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors) (15.7 GB) or [INT8](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors) (27.1 GB) |
 | `vae/` | [MiniMax H3 video VAE FP16](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors) (5.2 GB). You can skip the audio VAE. |
 
-Start with the [NVFP4 text encoder](https://huggingface.co/Comfy-Org/MiniMax-H3) used in the examples. It works without a Blackwell GPU. Choose INT8 if you already have it or NVFP4 fails to load. Restart ComfyUI after installing the files.
+NVFP4 works without a Blackwell GPU. When you open a fresh example, the loader, setup and Preflight select INT8 if it's the only installed H3 32B encoder. They prefer NVFP4 when both are available. Workflows you save keep your selection.
+
+ComfyUI offers downloads for the missing files used by the example's loaders. The encoder is selected when the workflow opens, so its download may appear on the canvas after the template preview. If your browser saves a file to Downloads, move it into the folder above. Refresh node definitions or restart ComfyUI, then run [model setup](../README.md#model-downloads) for the remaining files.
 
 ## Adapters and offline setup
 
@@ -88,7 +90,7 @@ In [Open H3 Preflight](../example_workflows/Open%20H3%20Preflight.json), select 
 
 ### Optional video captioning
 
-[Local Prompt](../example_workflows/Open%20H3%20Regenerate%202K%20Local%20Prompt.json) needs a **second text model**. Put [`qwen3vl_4b_bf16.safetensors`](https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors) (8.9 GB) in `models/text_encoders/`. Keep the 32B H3 encoder selected in **Load Open H3 Models**.
+[Local Prompt](../example_workflows/Open%20H3%20Regenerate%202K%20Local%20Prompt.json) needs a **second text model**. Use ComfyUI's download prompt or put [`qwen3vl_4b_bf16.safetensors`](https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors) (8.9 GB) in `models/text_encoders/`. The pack's setup workflow skips this optional caption model. Keep the 32B H3 encoder selected in **Load Open H3 Models**.
 
 **Open H3 Video to Prompt** finds the example's 4B model in subfolders. If you use a 2B or 8B Qwen3-VL model, select it in **caption_model**. The node describes six frames locally and sends the result to FL2VA. To make corrections, copy the text from **Preview as Text**, disconnect the prompt wire and paste your edit into the refiner.
 
@@ -166,7 +168,9 @@ Run `python -m unittest discover -s tests -v` with PyTorch, NumPy and safetensor
 
 [CI](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/ci.yml) runs the tests on Python 3.10 and 3.13, checks formatting with Ruff and validates the files that ship in the registry package.
 
-The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/comfyui-compat.yml) runs on pull requests, pushes to `main` and daily when versions change. It tests the minimum and latest ComfyUI releases with their bundled frontends, plus the newest frontend on the latest release. It checks node registration, runs model setup in `check` mode and sends the hummingbird clip through Preflight for both refiners. It also opens the standalone examples on the classic canvas and Nodes 2.0 to check saved settings and connections. The three H3 Pro examples get schema checks only.
+The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/comfyui-compat.yml) runs on pull requests, pushes to `main` and daily when versions change. It tests the minimum and latest ComfyUI releases with their bundled frontends, plus the newest frontend on the latest release. It checks node registration, runs model setup in `check` mode and sends the hummingbird clip through Preflight for both refiners.
+
+The browser tests open each standalone example on the classic canvas and Nodes 2.0. They check saved settings, connections and the exact URLs behind **Download All** with an empty model directory and with a nested INT8 encoder filename. They intercept the downloads before any weights transfer. The three H3 Pro examples get schema and model link checks only.
 
 ### Releases
 
