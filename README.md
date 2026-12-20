@@ -112,7 +112,9 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/`.
 5. Check the motion and fine detail. Keep the seed fixed and try `1080p` or `2K` when you're happy with the result.
 
-![Starter workflow. Connect Load Video to draft and the model loader to model, clip and vae. Connect the refiner's video output to Save Video.](docs/images/workflow.svg)
+<p align="center">
+  <a href="docs/images/workflow.png"><img src="docs/images/workflow.png" width="840" alt="The Standard starter workflow in ComfyUI. Load Video connects to draft, Load Open H3 Models connects to model, clip and vae, and the refiner's video output connects to Save Video. The refiner shows the prompt, 768p resolution, 3 steps and preserve framing."></a>
+</p>
 
 **Checking a longer clip first?** Open [Open H3 Preflight](example_workflows/Open%20H3%20Preflight.json), select your video and match the intended sampler and settings. Queue it to [check the clip and estimate disk space](docs/REFERENCE.md#preflight) without loading models. The report also shows output dimensions, frame count and estimated passes. The `auto` pass count can change with available memory.
 
