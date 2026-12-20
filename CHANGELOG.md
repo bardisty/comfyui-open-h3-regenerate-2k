@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-Security and reliability fixes for Preflight, saved checkpoints and model downloads. Update before opening videos or workflows from people you don't know.
+Security and reliability fixes for Preflight, saved checkpoints and model downloads.
 
 - **Open H3 Preflight** no longer runs out of memory on a tiny video with a damaged or crafted frame rate. It reports the estimated passes and disk space as usual.
 - **Load Open H3 Checkpoint** accepts only the name of a saved checkpoint. On Windows, a crafted workflow could pass a network path and make ComfyUI contact that server.
