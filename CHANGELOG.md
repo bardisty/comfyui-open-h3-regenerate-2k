@@ -1,5 +1,17 @@
 # Changelog
 
+**Unreleased**
+
+Open H3 now skips unused frames during standard VAE decoding and processes long videos one stage at a time across windows. On an RTX 5080, the 150-frame FL2VA test at 768p took 13.3 seconds less at the median. The five-second clip took about the same time as before.
+
+- The two-window render took **166.1 seconds**, down from 179.4 seconds across three paired trials. Decoding and joining the windows accounted for most of the improvement.
+- All 11 standard VAE decode tests matched pixel for pixel. Full renders showed small RGB differences.
+- Lip-sync protection now reuses the mask across frames when you supply a single mask.
+
+![Render times and output comparisons on an RTX 5080 with 16 GB of VRAM](https://raw.githubusercontent.com/bardisty/comfyui-open-h3-regenerate-2k/62478e2fc59a2520af91556056991783fac1f8a0/docs/images/benchmarks.png)
+
+[See individual timings and test settings](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/blob/62478e2fc59a2520af91556056991783fac1f8a0/BENCHMARKS.md#pipeline-performance)
+
 ## 0.1.1
 
 Security and reliability fixes for Preflight, saved checkpoints and model downloads.
