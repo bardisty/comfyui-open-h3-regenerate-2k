@@ -1,5 +1,14 @@
 # Changelog
 
+**Unreleased**
+
+Open H3 now skips unused chunks during standard VAE decoding and processes long videos one stage at a time across windows.
+
+- On an RTX 5080, median render time fell from 179.4 s to 166.1 s for two windows. The single-window render was essentially unchanged.
+- All 11 standard VAE decode tests matched pixel for pixel. Full renders showed small RGB differences.
+
+[Timings and test settings](BENCHMARKS.md#pipeline-performance)
+
 ## 0.1.1
 
 Security and reliability fixes for Preflight, saved checkpoints and model downloads.

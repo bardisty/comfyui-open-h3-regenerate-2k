@@ -36,8 +36,6 @@ class Asset:
 
     @property
     def url(self):
-        if self.path.startswith("https://"):
-            return self.path
         return "https://huggingface.co/" + self.path
 
 
@@ -78,14 +76,6 @@ ASSETS = {
         5207808496,
         "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522",
         "vae",
-    ),
-    "yunet": Asset(
-        "https://media.githubusercontent.com/media/opencv/opencv_zoo/"
-        "48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/"
-        "face_detection_yunet_2026may.onnx",
-        229738,
-        "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
-        "detection",
     ),
     "fast_vae": Asset(
         "Efficient-Large-Model/Open-H3-Regenerate-2K/resolve/50c09cf1df5f9262b9279868c1c666bd5fe3476b/"
@@ -183,11 +173,19 @@ def read_curve():
 
 
 def _hash_file(path, digest, progress, total):
+    if progress is None and hasattr(hashlib, "file_digest"):
+        with path.open("rb") as f:
+            hashlib.file_digest(f, lambda: digest)
+        return
+    buf = bytearray(16 << 20)
+    view = memoryview(buf)
+    done = 0
     with path.open("rb") as f:
-        while chunk := f.read(4 << 20):
-            digest.update(chunk)
+        while n := f.readinto(buf):
+            digest.update(view[:n])
+            done += n
             if progress:
-                progress(f.tell(), total)
+                progress(done, total)
 
 
 def remaining(key, path):
@@ -482,7 +480,7 @@ def _setup(keys, roots, action, *, filenames=None, notify=None, progress=None, c
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Install Open H3 weights.")
-    parser.add_argument("variant", choices=["standard", "ic", "both", "fast_vae", "yunet"])
+    parser.add_argument("variant", choices=["standard", "ic", "both", "fast_vae"])
     parser.add_argument("--models", required=True, type=Path, help="ComfyUI models directory")
     parser.add_argument(
         "--include-base", action="store_true", help="Also install the base, text encoder and VAE."
@@ -494,7 +492,7 @@ def main(argv=None):
     )
     mode.add_argument("--verify", action="store_true", help="Also check SHA-256 hashes without downloading.")
     args = parser.parse_args(argv)
-    keys = [args.variant] if args.variant in ("fast_vae", "yunet") else []
+    keys = [args.variant] if args.variant == "fast_vae" else []
     for ic in [False, True]:
         if args.variant in ("both", "ic" if ic else "standard"):
             keys.extend(required(ic))

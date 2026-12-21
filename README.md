@@ -31,6 +31,8 @@ The default three-step **FL2VA** preset draws finer feathers and turns the glint
 
 The test system gives a [measured reference](BENCHMARKS.md#peak-memory). Minimum memory requirements for other GPUs are unknown. Start at 768p.
 
+On the RTX 5080, a 150-frame FL2VA render at 768p with two overlapping windows took **166.1 seconds** (median of three runs), down from 179.4 seconds. The five-second, single-window clip took about the same time as before. [Compare render times and output](BENCHMARKS.md#pipeline-performance).
+
 ## Which model should I use?
 
 | Choose | Best for | Prompt | First settings |

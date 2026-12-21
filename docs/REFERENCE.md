@@ -118,7 +118,7 @@ To install manually, put [StreamRender](https://huggingface.co/Efficient-Large-M
 
 ### Experimental motion guidance
 
-If the refiner changes the timing of a gesture or a mouth movement, compare [Motion Guidance IC](../example_workflows/Open%20H3%20Motion%20Guidance%20IC.json) at `0` (off) and `0.7` with the same seed. Both refiners expose **motion guidance** under **Advanced**. It follows motion in the original footage and can't fix lip sync that's already wrong.
+If the refiner changes the timing of a gesture or expression, compare [Motion Guidance IC](../example_workflows/Open%20H3%20Motion%20Guidance%20IC.json) at `0` (off) and `0.7` with the same seed. Both refiners expose **motion guidance** under **Advanced**. It follows the timing of the original footage.
 
 Reduce guidance if you see trails or softer detail. Upscaling with guidance adds a VAE encode and can use 5.5 GB of temporary space for 124 frames at 2K.
 
@@ -146,7 +146,6 @@ The standard ComfyUI loaders work too. Choose `minimax` in **Load CLIP**. Connec
 
 - IC needs video or RGB frames and a VAE. FL2VA also accepts one native H3 video or joint audio/video latent with up to 107 temporal samples. This bypasses pixel encoding and `draft_size`. Use `preserve` for custom sizes and connect decoded audio to `audio` to retain a joint latent's soundtrack.
 - The combined refiners return `video` with audio, `frames` as a joined RGB batch and `latent` with one padded sample per pass. **Open H3 Decode** uses `open_h3_window_starts` and `open_h3_frame_count` to join passes. It also restores the saved dimensions.
-- **Open H3 Preserve Lip Sync** is deprecated. Older workflows can still load it, but the face patches can leave visible seams.
 
 ### How the nodes work
 

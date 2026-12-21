@@ -1,13 +1,22 @@
 """Decode complete H3 passes and restore the original clip layout."""
 
 import logging
+import math
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
 from . import checkpoints, weights
 from .progress import stage
-from .video import FPS, frame_buffer, restore_size, stitch
+from .video import (
+    FPS,
+    frame_buffer,
+    is_standard_h3_vae,
+    latent_length,
+    restore_size,
+    stitch,
+    window_range,
+)
 
 DECODERS = ("standard", "auto", "fast")
 
@@ -139,6 +148,23 @@ def _decode_pass(vae, samples, minimum, height, width):
     return frames
 
 
+def _standard_decode_slice(vae, z, length, count, lo, hi):
+    """Return (latent_slice, frame_offset, minimum_frames) for standard H3 VAE chunked decode."""
+    if not is_standard_h3_vae(vae) or z.shape[2] != latent_length(length):
+        return z, 0, min(count, length)
+    # Chunk c reads latent tokens [5c : 5c + 7] and emits frames [17c : 17(c+1))
+    # whose first 5 frames blend with chunk c - 1 (when c > 0). Skipping front
+    # chunks with 17c + 5 <= lo and tail chunks past ceil(hi / 17) is bit-exact.
+    first_chunk = max(0, (lo - 5) // 17)
+    t_start = 5 * first_chunk
+    frame_offset = 17 * first_chunk
+    if hi > 17 * ((z.shape[2] - 2) // 5):
+        t_end = z.shape[2]
+    else:
+        t_end = min(z.shape[2], 5 * math.ceil(hi / 17) + 2)
+    return z[:, :, t_start:t_end], frame_offset, hi - frame_offset
+
+
 def decode(latent, vae, decoder="standard", download_missing=False, report=None, *, fast=None):
     import comfy.model_management as mm
     import folder_paths
@@ -160,6 +186,8 @@ def decode(latent, vae, decoder="standard", download_missing=False, report=None,
     for i, start in enumerate(starts):
         mm.throw_exception_if_processing_interrupted()
         z = samples[i : i + 1]
+        lo, hi = window_range(starts, i, length, count)
+        frame_offset = 0
         prefix = f"Pass {i + 1}/{len(starts)}   "
         if fast is not None:
             stage(prefix + "Decoding video with fast VAE")
@@ -172,16 +200,18 @@ def decode(latent, vae, decoder="standard", download_missing=False, report=None,
                 mm.soft_empty_cache()
         if fast is None:
             stage(prefix + "Decoding video with standard VAE")
-            decoded = _decode_pass(vae, z, min(count, length), h, w)
+            z_sub, frame_offset, minimum = _standard_decode_slice(vae, z, length, count, lo, hi)
+            decoded = _decode_pass(vae, z_sub, minimum, h, w)
+        decoded = decoded[lo - frame_offset : hi - frame_offset]
         if latent.get("open_h3_resize"):
-            decoded = restore_size(decoded[: min(length, count)], out_w, out_h)
+            decoded = restore_size(decoded, out_w, out_h)
         else:
-            decoded = decoded[:length, top : top + out_h, left : left + out_w]
+            decoded = decoded[:, top : top + out_h, left : left + out_w]
         if len(starts) == 1:
-            frames = decoded[:count]
+            frames = decoded
         else:
             stage(prefix + "Joining video windows")
-            end = stitch(frames, decoded, start, end)
+            end = stitch(frames, decoded, start, end, frame_offset=lo, window_end=min(start + length, count))
         del decoded
         if report:
             report(i + 1)

@@ -81,6 +81,39 @@ def latent_length(frames):
     return (frames - 5) // 17 * 5 + 2
 
 
+def is_standard_h3_vae(vae):
+    """True when vae uses ComfyUI's standard 17-frame causal/chunked MiniMax H3 video VAE."""
+    fsm = getattr(vae, "first_stage_model", None)
+    return (
+        fsm is not None
+        and not getattr(fsm, "noncausal", False)
+        and getattr(fsm, "clip_length", None) == 17
+        and getattr(fsm, "token_drop", None) == 3
+        and getattr(fsm, "vae_ratio_t", None) == 4
+        and getattr(fsm, "tokens_chunk_size", None) == 5
+        and getattr(fsm, "token_overlap", None) == 2
+        and getattr(fsm, "frame_overlap", None) == 5
+    )
+
+
+def encode_video(vae, pixels, real_frames):
+    """Encode padded video frames, deduplicating identical static 17-frame tail chunks."""
+    length = len(pixels)
+    if not is_standard_h3_vae(vae) or real_frames >= length or length % 17 != 5:
+        return vae.encode(pixels)
+    total_chunks = math.ceil(length / 17)
+    c_const = math.ceil(max(0, real_frames - 1) / 17)
+    if c_const + 2 >= total_chunks:
+        return vae.encode(pixels)
+    sub = vae.encode(pixels[: (c_const + 1) * 17 + 1])
+    repeat = total_chunks - c_const - 2
+    static = sub[:, :, 5 * c_const : 5 * (c_const + 1)]
+    return torch.cat(
+        [sub[:, :, : 5 * (c_const + 1)], static.repeat(1, 1, repeat, 1, 1), sub[:, :, -2:]],
+        dim=2,
+    )
+
+
 def video_length(tokens):
     if tokens < 2 or tokens % 5 != 2:
         raise ValueError("Expected an H3 video latent with 5k + 2 temporal samples.")
@@ -148,7 +181,7 @@ class Draft:
         return self.frames.shape[1] > self.frames.shape[2]
 
     def source_index(self, index):
-        """Use the same absolute clock for sampling, face tracking and source compositing."""
+        """Map an absolute 24 fps output index to its source frame."""
         return int(index * self.fps / FPS)
 
     def window(self, start, size, length=WINDOW, *, preserve=False, out=None):
@@ -162,24 +195,45 @@ class Draft:
         if out is None:
             out = torch.empty(length, h, w, 3, device="cpu", dtype=torch.float32)
         n = min(length, self.count - start)
+        resize = (sw, sh) != size
+        antialias = rh < sh or rw < sw
+        direct_rate = self.fps == FPS
         for offset in range(0, n, 8):
             end = min(offset + 8, n)
-            # Use absolute indices even for fractional source rates. Overlapping
-            # passes must see exactly the same input image at a given time.
-            indices = [self.source_index(start + i) for i in range(offset, end)]
-            chunk = self.frames[indices, ..., :3].float()
-            if (sw, sh) != size:
+            unique_map = None
+            if direct_rate:
+                src = self.frames[start + offset : start + end, ..., :3]
+            else:
+                # Use absolute indices even for fractional source rates. Overlapping
+                # passes must see exactly the same input image at a given time.
+                indices = [self.source_index(start + i) for i in range(offset, end)]
+                if resize:
+                    unique = list(dict.fromkeys(indices))
+                    if len(unique) < len(indices):
+                        pos = {idx: j for j, idx in enumerate(unique)}
+                        unique_map = [pos[idx] for idx in indices]
+                        src = self.frames[unique, ..., :3]
+                    else:
+                        src = self.frames[indices, ..., :3]
+                else:
+                    src = self.frames[indices, ..., :3]
+            if resize:
                 chunk = F.interpolate(
-                    chunk.movedim(-1, 1),
+                    src.float().movedim(-1, 1).contiguous(),
                     (rh, rw),
                     mode="bilinear",
                     align_corners=False,
-                    antialias=rh < sh or rw < sw,
-                ).movedim(1, -1)
-            out[offset:end].copy_(chunk[:, y : y + h, x : x + w])
+                    antialias=antialias,
+                ).movedim(1, -1)[:, y : y + h, x : x + w]
+                chunk.clamp_(0, 1)
+                if unique_map is not None:
+                    chunk = chunk[unique_map]
+                out[offset:end].copy_(chunk)
+            else:
+                out[offset:end].copy_(src[:, y : y + h, x : x + w]).clamp_(0, 1)
         if n < length:
             out[n:] = out[n - 1 : n]
-        return out.clamp_(0, 1)
+        return out
 
 
 def frame_buffer(count, width, height, temp_dir):
@@ -198,17 +252,40 @@ def frame_buffer(count, width, height, temp_dir):
     return torch.frombuffer(mapping, dtype=torch.float32).view(shape)
 
 
-def stitch(output, frames, start, previous_end):
-    """Crossfade matching timestamps near the middle of the shared context."""
-    end = min(start + len(frames), len(output))
-    overlap = previous_end - start
+def overlap_plan(start, previous_end):
+    """Return (left_offset, blend_frames) inside the incoming window."""
+    overlap = max(0, previous_end - start)
     blend = min(BLEND, overlap)
     # Match parity so both passes contribute equally around the midpoint.
     blend -= (overlap - blend) % 2
-    left = (overlap - blend) // 2
+    return (overlap - blend) // 2, blend
+
+
+def window_range(starts, index, length, count):
+    """Return local [lo, hi) frame indices of pass `index` that survive stitching."""
+    start = starts[index]
+    this_end = min(start + length, count)
+    lo = 0 if index == 0 else overlap_plan(start, min(starts[index - 1] + length, count))[0]
+    if index + 1 < len(starts):
+        next_start = starts[index + 1]
+        next_left, next_blend = overlap_plan(next_start, this_end)
+        hi = min(this_end, next_start + next_left + next_blend) - start
+    else:
+        hi = this_end - start
+    return lo, hi
+
+
+def stitch(output, frames, start, previous_end, *, frame_offset=0, window_end=None):
+    """Crossfade matching timestamps near the middle of the shared context."""
+    full_end = min(
+        start + (len(frames) + frame_offset if window_end is None else window_end - start), len(output)
+    )
+    write_end = min(start + frame_offset + len(frames), full_end)
+    left, blend = overlap_plan(start, previous_end)
     for i in range(blend):
         weight = 0.5 - 0.5 * math.cos(math.pi * (i + 1) / (blend + 1))
-        output[start + left + i].lerp_(frames[left + i].to(output), weight)
+        output[start + left + i].lerp_(frames[left + i - frame_offset].to(output), weight)
     cut = left + blend
-    output[start + cut : end].copy_(frames[cut : end - start])
-    return end
+    if write_end > start + cut:
+        output[start + cut : write_end].copy_(frames[cut - frame_offset : write_end - start - frame_offset])
+    return full_end

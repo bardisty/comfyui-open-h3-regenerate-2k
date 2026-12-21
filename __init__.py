@@ -7,7 +7,6 @@ from .open_h3.nodes import (
     OpenH3LoadCheckpoint,
     OpenH3Loader,
     OpenH3Preflight,
-    OpenH3PreserveLipSync,
     OpenH3RefineLatent,
     OpenH3Regenerate,
     OpenH3RegenerateIC,
@@ -27,7 +26,6 @@ class OpenH3Extension(ComfyExtension):
             OpenH3RefineLatent,
             OpenH3LoadCheckpoint,
             OpenH3Decode,
-            OpenH3PreserveLipSync,
             OpenH3VideoPrompt,
         ]
 

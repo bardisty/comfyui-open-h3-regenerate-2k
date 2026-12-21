@@ -5,7 +5,7 @@ from pathlib import Path
 import folder_paths
 from comfy_api.latest import InputImpl, io, ui
 
-from . import caption, checkpoints, lips, pipeline, preflight, weights
+from . import caption, checkpoints, pipeline, preflight, weights
 from .decode import DECODERS, decode
 from .progress import stage
 
@@ -573,78 +573,6 @@ class OpenH3Decode(io.ComfyNode):
     def execute(cls, latent, vae, decoder="standard", download_missing=False):
         pipeline.check_vae(vae)
         return io.NodeOutput(*decode(latent, vae, decoder, download_missing))
-
-
-class OpenH3PreserveLipSync(io.ComfyNode):
-    @classmethod
-    def define_schema(cls):
-        return io.Schema(
-            node_id="OpenH3PreserveLipSync",
-            display_name="Open H3 Preserve Lip Sync",
-            is_deprecated=True,
-            category=CATEGORY,
-            description="Legacy source compositing for older workflows. Can leave visible seams and softer mouths.",
-            inputs=[
-                io.MultiType.Input("draft", [io.Video, io.Image], tooltip="The original full-length draft."),
-                io.MultiType.Input(
-                    "refined",
-                    [io.Video, io.Image],
-                    tooltip="Joined 24 fps video or frames from either refiner or Open H3 Decode.",
-                ),
-                io.Float.Input(
-                    "strength",
-                    default=1.0,
-                    min=0.0,
-                    max=1.0,
-                    step=0.05,
-                    tooltip="1 restores the original mouth. 0 keeps the refinement unchanged.",
-                ),
-                io.Float.Input(
-                    "coverage",
-                    default=1.0,
-                    min=0.5,
-                    max=2.0,
-                    step=0.05,
-                    tooltip="Scale the tracked mouth regions. Has no effect with a manual mask.",
-                ),
-                io.Int.Input(
-                    "feather",
-                    default=12,
-                    min=0,
-                    max=128,
-                    step=1,
-                    tooltip="Soften the edges in output pixels. Use 0 for an already feathered mask.",
-                ),
-                io.Combo.Input(
-                    "framing",
-                    options=list(lips.FRAMINGS),
-                    default="preserve",
-                    tooltip="Match the refiner. For center crop, choose the draft size used when encoding.",
-                ),
-                io.Boolean.Input(
-                    "download_missing",
-                    default=False,
-                    tooltip="Allow a one-time 230 KB YuNet detector download for automatic tracking.",
-                ),
-                io.Mask.Input(
-                    "mask",
-                    optional=True,
-                    tooltip="Replaces tracking. White restores the original, black keeps the refinement. Supply one mask or a batch in output coordinates.",
-                ),
-            ],
-            outputs=[
-                io.Video.Output(display_name="video"),
-                io.Image.Output(display_name="frames"),
-                io.Mask.Output(
-                    display_name="mask_preview",
-                    tooltip="Applied strength per frame, up to 512 pixels on the long edge.",
-                ),
-            ],
-        )
-
-    @classmethod
-    def execute(cls, **kwargs):
-        return io.NodeOutput(*lips.protect(**kwargs))
 
 
 class OpenH3LoadCheckpoint(io.ComfyNode):
