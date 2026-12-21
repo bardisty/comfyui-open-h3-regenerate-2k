@@ -181,7 +181,7 @@ class Draft:
         return self.frames.shape[1] > self.frames.shape[2]
 
     def source_index(self, index):
-        """Use the same absolute clock for sampling, face tracking and source compositing."""
+        """Map an absolute 24 fps output index to its source frame."""
         return int(index * self.fps / FPS)
 
     def window(self, start, size, length=WINDOW, *, preserve=False, out=None):

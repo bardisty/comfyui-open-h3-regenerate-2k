@@ -6,9 +6,6 @@ license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = ["safetensors>=0.4"]
 
-[project.optional-dependencies]
-tracking = ["opencv-python-headless>=4.8"]
-
 [project.urls]
 Repository = "https://github.com/bardisty/comfyui-open-h3-regenerate-2k"
 

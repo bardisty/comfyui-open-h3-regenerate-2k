@@ -39,7 +39,7 @@ def wait_for_server():
 
 
 def check_schemas(info, graphs):
-    expected = {"OpenH3PreserveLipSync"}  # Deprecated, still needed by saved workflows.
+    expected = set()
     for name, graph in graphs.items():
         for node in graph["nodes"]:
             kind = node["type"]

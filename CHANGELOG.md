@@ -6,7 +6,6 @@ Open H3 now skips unused chunks during standard VAE decoding and processes long 
 
 - On an RTX 5080, median render time fell from 179.4 s to 166.1 s for two windows. The single-window render was essentially unchanged.
 - All 11 standard VAE decode tests matched pixel for pixel. Full renders showed small RGB differences.
-- Lip-sync protection now reuses the mask across frames when you supply a single mask.
 
 [Timings and test settings](BENCHMARKS.md#pipeline-performance)
 

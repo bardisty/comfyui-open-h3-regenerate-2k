@@ -38,7 +38,6 @@ Seconds per trial, paired by position. Run order reversed for the middle pair.
 | 6.25 s, decode and join | 43.676 / 47.226 / 43.615 | 31.721 / 32.838 / 32.033 |
 | Ref2VA IC sampling | 85.140 / 75.902 / 79.025 | 74.679 / 75.054 / 79.248 |
 | 17-frame decode | 9.474 / 9.166 / 9.165 | 1.319 / 1.373 / 1.371 |
-| Lip-sync protection | 1.626 / 1.614 / 1.598 | 0.620 / 0.619 / 0.624 |
 
 ### Test setup
 
@@ -53,7 +52,7 @@ Seconds per trial, paired by position. Run order reversed for the middle pair.
 - **[Hummingbird](docs/examples/hummingbird.mp4), 1344 × 756 output.** The 120-frame test used three steps, automatic windows and default checkpointing. The 150-frame test appended frames 118–89 in reverse, with two steps, forced windows and checkpointing off. The 720-frame loop alternated forward and reverse with the 150-frame settings.
 - **Prompt, 120 frames.** “A hummingbird perched against green forest foliage turns its head in warm sunlight.”
 - **Prompt, longer clips.** “A vibrant hummingbird hovers beside bright blossoms in sunlit garden greenery, crisp feathers and natural motion.”
-- **Stage tests.** IC used synthetic inputs at 768p, sharpness 1 and the last two `up3` steps. The 17-frame decode used 37 synthetic latent tokens at 768 × 512. Lip-sync used 120 frames, a blank 1080p target and a fixed 192 × 96 mask. The last two tests each had one warm-up.
+- **Stage tests.** IC used synthetic inputs at 768p, sharpness 1 and the last two `up3` steps. The 17-frame decode used 37 synthetic latent tokens at 768 × 512 and one warm-up.
 
 </details>
 
