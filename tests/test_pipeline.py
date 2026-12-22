@@ -227,7 +227,10 @@ class VideoInputs(unittest.TestCase):
             images=frames,
             audio={"sample_rate": 1000, "waveform": torch.ones(1, 2, 5100)},
         )
-        draft = Draft.read(source, True)
+        api = SimpleNamespace(InputImpl=SimpleNamespace(VideoFromFile=str))
+        modules = {"comfy": Mock(), "comfy.model_management": Mock(), "comfy_api.latest": api}
+        with patch.dict(sys.modules, modules):
+            draft = Draft.read(source, True)
         pixels = draft.window(0, (8, 4))
         self.assertEqual(draft.count, 120)
         self.assertEqual(tuple(pixels.shape), (124, 4, 8, 3))

@@ -134,6 +134,7 @@ def check_reports():
         report = reports[node]
         assert report.startswith(model) and "1344 x 756   120 frames at 24 fps" in report, report
         assert "Estimated passes   1 " in report, report
+        assert "Source frames   0.85 GB in system RAM" in report, report
         print(report)
 
 

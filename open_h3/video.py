@@ -1,9 +1,11 @@
 """Resample once on a global clock and stitch overlapping H3 passes."""
 
+import logging
 import math
 import mmap
 import shutil
 import tempfile
+from bisect import bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -16,6 +18,7 @@ MAX_SINGLE = 15 * FPS
 STRIDE = 120
 BLEND = 12
 MEMORY_LIMIT = 4 * 1024**3
+PART_BYTES = 4 * 1024**3
 IC_FRAMES = 113
 
 
@@ -155,9 +158,114 @@ def window_starts(count):
     return [round(i * span / gaps) for i in range(gaps + 1)]
 
 
+def source_bytes(count, size):
+    """ComfyUI decodes to 32-bit RGB at the source's own resolution."""
+    return count * math.prod(size) * 12
+
+
+def part_count(source, size, free):
+    """Read a file in parts once it would take over half the free system RAM."""
+    from comfy_api.latest import InputImpl
+
+    if size <= free // 2 or not isinstance(source, InputImpl.VideoFromFile):
+        return 1
+    import av
+
+    with av.open(source.get_stream_source(), mode="r") as container:
+        # MP4, MOV, MKV and WebM have an index. Others, such as MPEG-TS, can seek to the wrong frame.
+        if not {"mp4", "matroska"} & set(container.format.name.split(",")):
+            return 1
+    return math.ceil(size / max(1, min(PART_BYTES, free // 4)))
+
+
+class FileFrames:
+    """Frames of a long file, decoded a few seconds at a time by ComfyUI. Index it like a frame batch."""
+
+    ndim = 4
+
+    def __init__(self, video, count, parts):
+        import av
+
+        self.video = video
+        self.count = count
+        with av.open(video.get_stream_source(), mode="r") as container:
+            tick = float(container.streams.video[0].time_base)
+        start, duration = video.get_active_trim_window()
+        first = int(start / tick)
+        length = video.get_duration() / tick
+        # Cut halfway between two timestamps, so rounding can't drop a frame or repeat it in the next part.
+        cuts = [(first + round(length * i / parts) + 0.5) * tick for i in range(1, parts)]
+        end = (int((start + duration) / tick) + 0.5) * tick if duration else None
+        self.edges = [start, *cuts, end]
+        self.starts = [0]  # First frame of each part read so far, then of the next one.
+        self.part = None
+        self.shape = (count, *self._frame(0).shape) if count else (0, 0, 0, 3)
+
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, key):
+        rows, *rest = key
+        if isinstance(rows, slice):
+            rows = range(*rows.indices(len(self)))
+        return torch.stack([self._frame(int(i))[tuple(rest)] for i in rows])
+
+    def _frame(self, index):
+        while True:
+            part = bisect_right(self.starts, index) - 1
+            frames = self._read(part)
+            if index < self.starts[part + 1]:
+                return frames[index - self.starts[part]].clone()
+
+    def _read(self, part):
+        from comfy_api.latest import InputImpl
+
+        if self.part is None or self.part[0] != part:
+            self.part = None  # Free the last part before decoding the next one.
+            start, end = self.edges[part : part + 2]
+            clip = InputImpl.VideoFromFile(
+                self.video.get_stream_source(),
+                start_time=start,
+                duration=0 if end is None else end - start,
+                crop=self.video.get_active_crop_rect(),
+            )
+            self.part = part, clip.get_components().images
+            if part == len(self.starts) - 1:
+                self.starts.append(self.starts[part] + len(self.part[1]))
+            # A damaged index can still lose frames.
+            if len(self.starts) == len(self.edges) and self.starts[-1] != self.count:
+                raise ValueError(
+                    "Can't read this long video in parts. Re-encode it, or trim it to a shorter clip."
+                )
+        return self.part[1]
+
+
+def read_video(source):
+    """Return frames, audio and frame rate. Leave a file on disk if it would use most of the free RAM."""
+    import comfy.model_management as mm
+    from comfy_api.latest import InputImpl
+
+    if isinstance(source, InputImpl.VideoFromFile):
+        free = mm.get_free_memory(torch.device("cpu"))
+        dimensions = source.get_dimensions()
+        if part_count(source, source_bytes(source.get_frame_count(), dimensions), free) > 1:
+            start, duration = source.get_active_trim_window()
+            # ComfyUI crops each frame before storing it. A 2 x 2 corner, its smallest crop, keeps
+            # the exact frame count, rate and audio.
+            probe = InputImpl.VideoFromFile(
+                source.get_stream_source(), start_time=start, duration=duration, crop=(0, 0, 2, 2)
+            ).get_components()
+            size = source_bytes(len(probe.images), dimensions)
+            parts = part_count(source, size, free)
+            logging.info("Open H3 reads this %.1f GB source in %d part(s)", size / 1e9, parts)
+            return FileFrames(source, len(probe.images), parts), probe.audio, probe.frame_rate
+    components = source.get_components()
+    return components.images, components.audio, components.frame_rate
+
+
 @dataclass
 class Draft:
-    frames: torch.Tensor
+    frames: torch.Tensor | FileFrames
     fps: Fraction
     count: int
     audio: dict | None
@@ -167,8 +275,8 @@ class Draft:
         if isinstance(source, torch.Tensor):
             frames, audio, fps = source, None, Fraction(FPS)
         else:
-            components = source.get_components()
-            frames, audio, fps = components.images, components.audio, Fraction(components.frame_rate)
+            frames, audio, fps = read_video(source)
+            fps = Fraction(fps)
         if frames.ndim != 4 or frames.shape[-1] < 3 or min(frames.shape[:3]) < 1 or fps <= 0:
             raise ValueError("Supply a video or a nonempty RGB frame batch.")
         count = output_count(len(frames), fps, ic)
