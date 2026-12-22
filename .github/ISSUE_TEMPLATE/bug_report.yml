@@ -1,0 +1,22 @@
+name: Bug report
+description: Something failed or the video looks wrong. Only the first box is required.
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+      description: A sentence or two is fine. Screenshots, short clips and workflow files help if you have them.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: ComfyUI error report (optional, but it helps a lot)
+      description: |
+        **Got an error window?** Choose **Show Report**, then **Copy to Clipboard** and paste it here. It includes your versions, GPU, log and workflow, so remove anything private first.
+
+        **No error window?** Paste the console lines that mention "Open H3" and tell us your GPU.
+
+        If it's too long to paste, attach it as a file in the first box.
+      render: text

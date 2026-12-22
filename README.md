@@ -184,6 +184,8 @@ For IC, start with `up3`. Try `up4` for more change or `hf8` for eight steps sta
 | Progress pauses during decoding | Decoding can take minutes after sampling finishes. Check the stage text and ComfyUI console. |
 | Decoding failed | [Recover the video](docs/REFERENCE.md#recover-a-video) from the checkpoint in `output/open_h3_latents/`. Use `checkpoint = keep` to protect against export failures too. |
 
+Still stuck? [Report a bug](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/issues/new?template=bug_report.yml). Only a short description is required.
+
 ## FAQ
 
 **Can I keep 30 or 60 fps?** Output is fixed at 24 fps. The refiner skips or repeats source frames and trims audio to the rendered duration. For variable-frame-rate footage, convert to a constant frame rate first. Image batches count as 24 fps.
