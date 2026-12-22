@@ -151,6 +151,8 @@ The standard ComfyUI loaders work too. Choose `minimax` in **Load CLIP**. Connec
 
 Both refiners use ComfyUI's Euler sampler with CFG 1. They sample with encoded silence, then attach the source soundtrack trimmed to the rendered duration. ComfyUI manages model offloading and VAE tiling.
 
+The refiners check the prompt, settings, clip length and installed adapters **before ComfyUI loads the models**, so most mistakes stop a render within seconds. The base model, text encoder and VAE can only be checked once they load.
+
 **Standard** ([code](https://github.com/NVlabs/Sana/tree/sol-engine/models/Open-H3-Regenerate-2K), [model](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K)) encodes the draft and enlarges its latent with a learned 3D upscaler. The three-step schedule runs from 0.909375 through 6/7 and 2/3 to zero. The two-step preset starts at 0.7. A custom `start_sigma` rebuilds the intervals using H3's shift of 6.
 
 **IC** ([code](https://github.com/NVlabs/Sana/tree/sol-engine/models/Open-H3-Regenerate-2K/IC), [model](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K-IC)) sends draft frames to Qwen3-VL and keeps the nearly clean draft latent in the Ref2VA sequence. The HyperFlow schedules start at about 0.835 for `up3` and 0.923 for `up4`. The `sharp` control adjusts LMS independently.
@@ -167,7 +169,7 @@ Run `python -m unittest discover -s tests -v` with PyTorch, NumPy and safetensor
 
 [CI](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/ci.yml) runs the tests on Linux with Python 3.10 and 3.13 and on Windows with Python 3.13. It also checks formatting with Ruff and validates the files that ship in the registry package.
 
-The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/comfyui-compat.yml) runs on pull requests, pushes to `main` and daily when versions change. It tests the minimum and latest ComfyUI releases with their bundled frontends, plus the newest frontend on the latest release. The daily run adds ComfyUI's `master` branch. The check covers node registration, runs model setup in `check` mode and sends the hummingbird clip through Preflight for both refiners.
+The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/comfyui-compat.yml) runs on pull requests, pushes to `main` and daily when versions change. It tests the minimum and latest ComfyUI releases with their bundled frontends, plus the newest frontend on the latest release. The daily run adds ComfyUI's `master` branch. The check covers node registration, runs model setup in `check` mode, sends the hummingbird clip through Preflight for both refiners and confirms that a bad setting stops a render before any model loads.
 
 The browser tests open each standalone example on the classic canvas and Nodes 2.0. They check saved settings, connections, output filenames and the exact URLs behind **Download All** with an empty model directory and with a nested INT8 encoder filename. They intercept the downloads before any weights transfer. The three H3 Pro examples get schema and model link checks only.
 

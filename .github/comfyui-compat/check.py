@@ -58,6 +58,56 @@ def check_schemas(info, graphs):
     print(f"Registered all {len(expected)} nodes and checked {len(graphs)} example schemas.")
 
 
+def check_early_errors():
+    """A bad setting has to stop a render before the loader runs. Here the loader would fail."""
+    refine = {"seed": 42, "resolution": "768p", "draft_size": "auto", "download_missing": False}
+    for kind, base, settings, message in [
+        ("OpenH3Regenerate", "fl2va", {"prompt": " ", "sampler": "3 steps"}, "Describe the scene"),
+        ("OpenH3RegenerateIC", "ref2va", {"prompt": "", "sampler": "up3", "sharp": 1.0}, "needs these files"),
+        (
+            "OpenH3RefineLatent",
+            "ref2va",
+            {"prompt": "", "sampler": "up3", "sharp": 1.0, "save_checkpoint": False, "start_sigma": 0.8},
+            "start_sigma",
+        ),
+    ]:
+        models = {
+            "base": f"minimax_h3_{base}_pruned_int8_convrot.safetensors",
+            "text_encoder": NVFP4,
+            "video_vae": "minimax_h3_video_vae_fp16.safetensors",
+        }
+        links = {"draft": ["1", 0], "model": ["2", 0], "clip": ["2", 1], "vae": ["2", 2]}
+        prompt = {
+            "1": {"class_type": "OpenH3ExampleVideo", "inputs": {}},
+            "2": {"class_type": "OpenH3Loader", "inputs": models},
+            "3": {"class_type": kind, "inputs": {**refine, **links, **settings}},
+        }
+        if kind == "OpenH3RefineLatent":
+            decode = {"latent": ["3", 0], "vae": ["2", 2]}
+            prompt["4"] = {"class_type": "OpenH3Decode", "inputs": decode}
+        video = [max(prompt), 0]
+        prompt["9"] = {
+            "class_type": "SaveVideo",
+            "inputs": {"video": video, "filename_prefix": "early", "format": "auto", "codec": "auto"},
+        }
+        status = run(prompt)["status"]
+        errors = [data["exception_message"] for name, data in status["messages"] if name == "execution_error"]
+        assert len(errors) == 1 and message in errors[0], (kind, status)
+    print("Bad settings stop a render before any model loads.")
+
+
+def run(prompt):
+    queued = request("/prompt", {"prompt": prompt})
+    assert not queued.get("node_errors"), queued
+    pid = queued["prompt_id"]
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if entry := request(f"/history/{pid}").get(pid):
+            return entry
+        time.sleep(1)
+    raise TimeoutError(f"ComfyUI did not finish prompt {pid}")
+
+
 def check_reports():
     # Only check local files. Neither prompt path downloads or loads a model.
     setup = {"variant": "both", "encoder": "nvfp4", "fast_decoder": False, "action": "check"}
@@ -76,18 +126,8 @@ def check_reports():
                 "framing": "preserve",
             },
         }
-    queued = request("/prompt", {"prompt": prompt})
-    assert not queued.get("node_errors"), queued
-    pid = queued["prompt_id"]
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        entry = request(f"/history/{pid}").get(pid)
-        if entry:
-            assert entry["status"]["status_str"] == "success", entry["status"]
-            break
-        time.sleep(1)
-    else:
-        raise TimeoutError(f"ComfyUI did not finish prompt {pid}")
+    entry = run(prompt)
+    assert entry["status"]["status_str"] == "success", entry["status"]
     reports = {node: entry["outputs"][node]["text"][0] for node in ("1", "3", "4")}
     assert "files missing" in reports["1"], reports["1"]
     for node, model in [("3", "FL2VA"), ("4", "Ref2VA IC")]:
@@ -204,6 +244,7 @@ def main():
             if all(n["type"] != "MiniMaxH3ProFastSampling" for n in graph["nodes"])
         }
     check_reports()
+    check_early_errors()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=os.getenv("CHROME_CHANNEL"))
         try:

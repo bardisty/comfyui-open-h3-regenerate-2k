@@ -14,6 +14,7 @@ from .motion import MotionGuide, encode_guide
 from .progress import Progress, ready, stage
 from .video import (
     FPS,
+    IC_FRAMES,
     MAX_SINGLE,
     WINDOW,
     Draft,
@@ -21,6 +22,7 @@ from .video import (
     encode_video,
     fit_size,
     latent_length,
+    output_count,
     pass_length,
     temporary_bytes,
     window_starts,
@@ -42,6 +44,7 @@ TASK = (
 )
 STANDARD = ("3 steps", "2 steps")
 IC = ("up3", "up4", "hf8")
+MODELS = ("model", "clip", "vae")
 
 
 def schedule(sampler, start_sigma=0.0):
@@ -255,7 +258,82 @@ def _draft_latent(draft):
     length, _, count, _ = checkpoints.layout({**draft, "samples": z})
     if z.shape[0] != 1:
         raise ValueError("Connect a single H3 draft latent, not a batch of refined windows.")
-    return z, length, count
+    latent_size = (z.shape[-1] * 16, z.shape[-2] * 16)
+    source = tuple(draft.get("open_h3_crop", latent_size)) if draft.get("open_h3_resize") else latent_size
+    return z, length, count, latent_size, source
+
+
+def check_settings(draft, prompt, sampler, start_sigma, motion_guidance):
+    """Check what needs neither a model nor decoded frames. Return the noise schedule."""
+    if not 0 <= motion_guidance <= 1:
+        raise ValueError("Motion guidance must be between 0 and 1.")
+    if sampler in STANDARD and not prompt.strip():
+        raise ValueError("Describe the scene or paste the original H3 prompt.")
+    if sampler in IC and isinstance(draft, dict):
+        raise ValueError("IC needs the original video or RGB frames for Qwen vision conditioning.")
+    return schedule(sampler, start_sigma)
+
+
+def find_files(ic, upscale, sharp, decoder, download_missing):
+    """Return installed and missing auxiliary files. Raise if a missing one can't be downloaded."""
+    import folder_paths
+
+    keys = required(ic, upscale, sharp)
+    if decoder == "fast":
+        keys.append("fast_vae")
+    categories = {weights.ASSETS[key].category for key in keys}
+    roots = {key: [Path(p) for p in folder_paths.get_folder_paths(key)] for key in categories}
+    return weights.plan_install(keys, roots, download_missing, filenames=model_filenames)
+
+
+def _check_length(draft):
+    """Reject a clearly short clip for IC. Metadata can be a few frames off, so refine() counts exactly."""
+    if isinstance(draft, torch.Tensor):
+        count = len(draft)
+    else:
+        try:
+            count = round(float(draft.get_duration()) * FPS)
+        except (ValueError, OSError):
+            return  # No usable duration. The clip may still decode.
+        if count + 5 >= IC_FRAMES:
+            return
+    output_count(count, FPS, True)
+
+
+def check_before_loading(
+    draft,
+    prompt,
+    resolution,
+    draft_size,
+    sampler,
+    download_missing,
+    sharp=1.0,
+    start_sigma=0.0,
+    framing="preserve",
+    motion_guidance=0.0,
+    decoder="standard",
+    **inputs,
+):
+    """Return the connected models ComfyUI hasn't loaded yet, after checking everything that doesn't need them.
+
+    The base, text encoder and VAE take about 42 GB, so a bad setting should stop a render first.
+    """
+    waiting = [name for name in MODELS if name in inputs and inputs[name] is None]
+    if not waiting:
+        return waiting
+    ic = sampler in IC
+    check_settings(draft, prompt, sampler, start_sigma, motion_guidance)
+    if isinstance(draft, dict):
+        *_, latent_size, source = _draft_latent(draft)
+        _, stages, _, _ = geometry(resolution, draft_size, ic, source, framing, latent_size=latent_size)
+    else:
+        if "vae" not in inputs:
+            check_vae(None)
+        _, stages, _ = plan(resolution, draft_size, ic)
+        if ic:
+            _check_length(draft)
+    find_files(ic, bool(stages) and sampler != "hf8", sharp, decoder, download_missing)
+    return waiting
 
 
 @dataclass
@@ -301,25 +379,15 @@ def refine(
     import folder_paths
 
     ic = sampler in IC
-    if not 0 <= motion_guidance <= 1:
-        raise ValueError("Motion guidance must be between 0 and 1.")
+    sigmas = check_settings(draft, prompt, sampler, start_sigma, motion_guidance)
     check_base(model, ic)
     check_clip(clip)
-    if not ic and not prompt.strip():
-        raise ValueError("Describe the scene or paste the original H3 prompt.")
-    sigmas = schedule(sampler, start_sigma)
     direct = isinstance(draft, dict)
     latent_size = None
     if direct:
-        if ic:
-            raise ValueError("IC needs the original video or RGB frames for Qwen vision conditioning.")
-        z, length, count = _draft_latent(draft)
+        z, length, count, latent_size, actual_size = _draft_latent(draft)
         if audio is None:
             audio = draft.get("open_h3_audio")
-        latent_size = (z.shape[-1] * 16, z.shape[-2] * 16)
-        actual_size = (
-            tuple(draft.get("open_h3_crop", latent_size)) if draft.get("open_h3_resize") else latent_size
-        )
     else:
         check_vae(vae)
         stage("Reading draft and checking render settings")
@@ -345,11 +413,6 @@ def refine(
         length = choose_length(count, long_video, (w, h), size if ic else None, model.load_device)
 
     use_upscaler = bool(stages) and sampler != "hf8"
-    keys = required(ic, use_upscaler, sharp)
-    if render_decoder and render_decoder.mode == "fast":
-        keys.append("fast_vae")
-    categories = {weights.ASSETS[key].category for key in keys}
-    roots = {key: [Path(p) for p in folder_paths.get_folder_paths(key)] for key in categories}
     download_bar = Progress(100)
 
     def report(done, total):
@@ -371,7 +434,8 @@ def refine(
 
     reserve = check_storage(length)
     stage("Checking adapters and upscaler")
-    paths, missing = weights.plan_install(keys, roots, download_missing, filenames=model_filenames)
+    decoder = render_decoder.mode if render_decoder else "standard"
+    paths, missing = find_files(ic, use_upscaler, sharp, decoder, download_missing)
     if render_decoder:
         # Budget all pending transfers together, but load the decoder first so a
         # bad file never triggers adapter downloads or wastes a sampling pass.

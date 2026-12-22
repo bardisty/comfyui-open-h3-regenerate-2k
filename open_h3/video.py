@@ -16,15 +16,16 @@ MAX_SINGLE = 15 * FPS
 STRIDE = 120
 BLEND = 12
 MEMORY_LIMIT = 4 * 1024**3
+IC_FRAMES = 113
 
 
 def output_count(frames, fps, ic):
     if frames < 1 or fps <= 0:
         raise ValueError("Supply a nonempty video with a positive frame rate.")
     count = max(1, round(frames * FPS / fps))
-    if ic and count < 113:
+    if ic and count < IC_FRAMES:
         raise ValueError(
-            f"Got {count} frames at 24 fps. IC needs at least 113 frames. "
+            f"Got {count} frames at 24 fps. IC needs at least {IC_FRAMES} frames. "
             "For a shorter shot, use Open H3 Regenerate 2K with the FL2VA base."
         )
     return count
