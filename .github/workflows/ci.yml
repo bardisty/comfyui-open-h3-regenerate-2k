@@ -45,13 +45,19 @@ jobs:
           "$RUNNER_TEMP/publish/bin/comfy" --skip-prompt --no-enable-telemetry env
 
   tests:
-    name: Unit tests (Python ${{ matrix.python }})
-    runs-on: ubuntu-latest
+    name: Unit tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]
+        include:
+          - { name: Python 3.10, os: ubuntu-latest, python: "3.10" }
+          - { name: Python 3.13, os: ubuntu-latest, python: "3.13" }
+          - { name: Windows, os: windows-latest, python: "3.13" }
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
