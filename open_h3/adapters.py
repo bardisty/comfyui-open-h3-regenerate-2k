@@ -196,13 +196,15 @@ def project_video(linear, rows, width, dtype, chunk_size=8192):
 
 def _collapse_sharp_projections(file, scale=1.0):
     merged = "transformer.transformer_blocks.0.adaln_proj.linear.curve_A.weight" in file.keys()
-    result = torch.empty((BLOCKS, 96768, 8), dtype=torch.float32)
+    template = (
+        "transformer.transformer_blocks.{}.adaln_proj.linear.curve"
+        if merged
+        else "diffusion_model.blocks.{}.adaln_proj.linear.lora"
+    )
+    rows = file.get_slice(template.format(0) + "_B.weight").get_shape()[0]
+    result = torch.empty((BLOCKS, rows, 8), dtype=torch.float32)
     for i, block in enumerate(result):
-        prefix = (
-            f"transformer.transformer_blocks.{i}.adaln_proj.linear.curve"
-            if merged
-            else f"diffusion_model.blocks.{i}.adaln_proj.linear.lora"
-        )
+        prefix = template.format(i)
         a = file.get_tensor(prefix + "_A.weight").float()
         if scale != 1.0:
             a.mul_(scale)

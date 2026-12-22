@@ -1,4 +1,4 @@
-"""Test the minimum and current ComfyUI releases, plus the latest stable frontend."""
+"""Test the minimum and current ComfyUI releases, plus the latest stable frontend and, daily, master."""
 
 import json
 import os
@@ -18,7 +18,7 @@ def fetch(url):
         return response.read().decode()
 
 
-def resolve(comfyui, frontend):
+def resolve(comfyui, frontend, include_master=False):
     refs = subprocess.check_output(
         ["git", "ls-remote", f"https://github.com/{REPO}.git", "refs/tags/v*", "refs/heads/master"], text=True
     )
@@ -62,11 +62,15 @@ def resolve(comfyui, frontend):
         )
     elif frontend != "pinned":
         add(chosen, frontend)
+    if include_master:
+        add("master", pinned("master"))
     return {"include": lanes}
 
 
 if __name__ == "__main__":
-    matrix = resolve(os.getenv("COMFYUI", ""), os.getenv("FRONTEND") or "both")
+    matrix = resolve(
+        os.getenv("COMFYUI", ""), os.getenv("FRONTEND") or "both", os.getenv("INCLUDE_MASTER") == "true"
+    )
     print(json.dumps(matrix, indent=2))
     if output := os.getenv("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as stream:

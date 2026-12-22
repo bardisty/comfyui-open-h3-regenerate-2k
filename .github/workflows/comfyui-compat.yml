@@ -30,6 +30,8 @@ jobs:
         env:
           COMFYUI: ${{ inputs.comfyui }}
           FRONTEND: ${{ inputs.frontend }}
+          # Hear about upcoming ComfyUI changes before they reach a release.
+          INCLUDE_MASTER: ${{ github.event_name == 'schedule' }}
         run: python3 .github/comfyui-compat/resolve_versions.py
 
   test:
@@ -86,6 +88,11 @@ jobs:
           python -m pip install "comfyui-frontend-package==$FRONTEND" playwright pathspec
           python -m playwright install --with-deps chromium
           python .github/scripts/check_package.py --install ../ComfyUI/custom_nodes
+      - name: Render with tiny random models through ComfyUI's own H3 code
+        if: steps.seen.outputs.cache-hit != 'true'
+        run: >-
+          python pack/.github/comfyui-compat/render.py --comfyui ComfyUI
+          --pack ComfyUI/custom_nodes/open-h3-regenerate-2k
       - name: Test registration, setup, both refiners' Preflight reports and example workflows
         if: steps.seen.outputs.cache-hit != 'true'
         run: |
@@ -110,3 +117,19 @@ jobs:
         with:
           path: .compat-pass
           key: ${{ env.PASS_KEY }}
+
+  # The test names change with each ComfyUI release. The branch rule requires this one instead.
+  result:
+    name: result
+    needs: [versions, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every version to pass
+        env:
+          VERSIONS: ${{ needs.versions.result }}
+          TESTS: ${{ needs.test.result }}
+        run: |
+          echo "versions: $VERSIONS, tests: $TESTS"
+          [ "$VERSIONS" = success ] && [ "$TESTS" = success ]
