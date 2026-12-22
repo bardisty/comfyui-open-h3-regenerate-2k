@@ -398,13 +398,13 @@
         "Node name for S&R": "SaveVideo"
       },
       "widgets_values": [
-        "video/hummingbird_ic",
+        "video/hummingbird_ic_%OpenH3RegenerateIC.resolution%_%OpenH3RegenerateIC.sampler%_sharp%OpenH3RegenerateIC.sharp%",
         "auto",
         "auto",
         "auto"
       ],
       "widgets_values_named": {
-        "filename_prefix": "video/hummingbird_ic",
+        "filename_prefix": "video/hummingbird_ic_%OpenH3RegenerateIC.resolution%_%OpenH3RegenerateIC.sampler%_sharp%OpenH3RegenerateIC.sharp%",
         "format": "auto",
         "format.codec": "auto",
         "codec": "auto"

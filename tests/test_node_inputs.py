@@ -153,6 +153,31 @@ class NodeInputs(unittest.TestCase):
         self.assertIn(f"Select the installed encoder {encoder}", str(error.exception))
         self.assertNotIn("qwen3vl_4b", str(error.exception))
 
+    def test_missing_vae_suggests_an_installed_one(self):
+        vae = str(Path("h3") / "minimax_h3_video_vae_int8_convrot.safetensors")
+        self.files["vae"] = ["fast_h3_vae_noncausal_24l.safetensors", vae]
+        with patch.dict(sys.modules, {"nodes": Mock()}), self.assertRaises(FileNotFoundError) as error:
+            self.nodes.OpenH3Loader.execute(
+                *(weights.ASSETS[k].name for k in ("fl2va", "nvfp4", "video_vae"))
+            )
+        self.assertIn(f"Select the installed VAE {vae}", str(error.exception))
+
+    def test_latest_checkpoint_is_resolved_when_queued(self):
+        node = self.nodes.OpenH3LoadCheckpoint
+        latest = self.nodes.LATEST_CHECKPOINT
+        with (
+            patch.object(self.nodes.checkpoints, "directory", return_value=Path("latents")),
+            patch.object(self.nodes.checkpoints, "latest", side_effect=["a", "b", "b", None]),
+            patch.object(self.nodes.checkpoints, "load") as load,
+        ):
+            self.assertEqual(node.define_schema().inputs[0].default, latest)
+            self.assertEqual([node.fingerprint_inputs(latest) for _ in range(2)], ["a", "b"])
+            self.assertEqual(node.fingerprint_inputs("c"), "c")
+            node.execute(latest)
+            load.assert_called_once_with("b")
+            with self.assertRaisesRegex(FileNotFoundError, "latents"):
+                node.execute(latest)
+
     def test_example_names_reuse_nested_files_and_respect_explicit_selection(self):
         loader = self.nodes.OpenH3Loader
         assets = [weights.ASSETS[key] for key in ("ref2va", "nvfp4", "video_vae")]

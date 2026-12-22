@@ -29,7 +29,7 @@ python open_h3/weights.py standard --include-base --models "/path/to/ComfyUI/mod
 ```
 
 - `--check` checks filenames, sizes and disk space offline. Exit code `1` means files are missing, invalid or there isn't enough disk space.
-- Omit `--check` to download missing files. The installer resumes partial transfers when the server supports it and checks each new download's size and SHA-256. If an existing file has the wrong size, move it aside and retry.
+- Omit `--check` to download missing files. The installer retries dropped connections for about two minutes, resumes partial transfers when the server supports it and checks each new download's size and SHA-256. If an existing file has the wrong size, move it aside and retry.
 - `--verify` checks the SHA-256 of installed files offline. Alternate weights without a pinned hash are marked unverified. You can also choose **verify** in the [download workflow](../example_workflows/Download%20Open%20H3%20Models.json).
 
 Use `ic` for Ref2VA or `both` for both refiners. Add `--encoder int8` to use the larger text encoder. Omit `--include-base` if you installed the three base files manually. For the optional decoder, run `python open_h3/weights.py fast_vae --models "/path/to/ComfyUI/models"`.
@@ -128,11 +128,11 @@ Reduce guidance if you see trails or softer detail. Upscaling with guidance adds
 
 ## Recover a video
 
-By default, the refiner saves a checkpoint **after sampling finishes and before decoding starts**. If decoding fails, you can recover the video without sampling again. Recovery can't resume interrupted sampling.
+By default, the refiner saves a checkpoint **after sampling finishes and before decoding starts**. If decoding fails or you cancel it, you can recover the video without sampling again. Recovery can't resume interrupted sampling.
 
-1. Find the checkpoint filename in the ComfyUI console or `output/open_h3_latents/`.
-2. Refresh node definitions and open [Recover Video](../example_workflows/Open%20H3%20Recover%20Video.json).
-3. Select the file in **Load Open H3 Checkpoint**, choose your full H3 video VAE and queue with **decoder** set to `standard`.
+1. Open [Recover Video](../example_workflows/Open%20H3%20Recover%20Video.json). **Load Open H3 Checkpoint** uses the newest file in `output/open_h3_latents/`.
+2. To recover an older render, refresh node definitions and select its file. Filenames include the date, output size and length.
+3. Choose your full H3 video VAE and queue with **decoder** set to `standard`.
 
 **Advanced → checkpoint** defaults to `on failure`. It deletes the file as soon as decoding succeeds, before **Save Video** runs. Choose `keep` before sampling to protect against export failures, or `off` to skip the checkpoint. Files include the original soundtrack when present.
 
@@ -169,7 +169,7 @@ Run `python -m unittest discover -s tests -v` with PyTorch, NumPy and safetensor
 
 The [ComfyUI compatibility check](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/actions/workflows/comfyui-compat.yml) runs on pull requests, pushes to `main` and daily when versions change. It tests the minimum and latest ComfyUI releases with their bundled frontends, plus the newest frontend on the latest release. The daily run adds ComfyUI's `master` branch. The check covers node registration, runs model setup in `check` mode and sends the hummingbird clip through Preflight for both refiners.
 
-The browser tests open each standalone example on the classic canvas and Nodes 2.0. They check saved settings, connections and the exact URLs behind **Download All** with an empty model directory and with a nested INT8 encoder filename. They intercept the downloads before any weights transfer. The three H3 Pro examples get schema and model link checks only.
+The browser tests open each standalone example on the classic canvas and Nodes 2.0. They check saved settings, connections, output filenames and the exact URLs behind **Download All** with an empty model directory and with a nested INT8 encoder filename. They intercept the downloads before any weights transfer. The three H3 Pro examples get schema and model link checks only.
 
 The unit tests replace ComfyUI with stand-ins. The compatibility check also renders through ComfyUI's own H3 code, using tiny models with random weights. It runs FL2VA in windows with motion guidance and Ref2VA IC in a single pass with the fast decoder. It fails if ComfyUI stops calling something the pack patches. It can't judge image quality or GPU memory use, so try a real render before a release. To run it yourself, use ComfyUI's Python. It needs no weights or GPU:
 

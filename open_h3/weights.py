@@ -7,8 +7,12 @@ import json
 import logging
 import os
 import shutil
+import ssl
+import time
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 IC = "Efficient-Large-Model/Open-H3-Regenerate-2K-IC/resolve/54a7104b204fb46486cf85c2f600942118186d57"
@@ -19,8 +23,16 @@ REF_HASH = "c02a6c11888297688c1e6278185ea1f947023acfc69f9003bbcdcec9a229a8e7"
 FL_HASH = "ac8727cdec52137c73878d004de5bd2a0e19227e8311e29ab3b68f328310e34e"
 
 
+# Seconds to wait before each attempt after a dropped connection. New bytes start the list over.
+RETRY_DELAYS = (2, 5, 15, 30, 60)
+
+
 class ChecksumMismatch(ValueError):
     """A complete read of an installed model did not match its pinned digest."""
+
+
+class IncompleteDownload(OSError):
+    """The server closed the connection before sending the whole file."""
 
 
 @dataclass(frozen=True)
@@ -261,7 +273,7 @@ def download(key, path, progress=None):
         part.unlink()
         raise ValueError(f"{asset.name} is larger than expected. Retry the download.")
     if size != asset.size:
-        raise OSError(f"Incomplete download of {asset.name}. Retry to resume.")
+        raise IncompleteDownload(f"Incomplete download of {asset.name}. Retry to resume.")
     if digest.hexdigest() != asset.sha256:
         part.unlink()
         raise ValueError(f"SHA-256 mismatch for {asset.name}. Retry the download.")
@@ -366,12 +378,57 @@ def check_space(missing, reserve=None):
         raise OSError("\n".join(errors))
 
 
+def _connection_lost(exc):
+    """True for faults that can clear on their own, unlike disk, permission and checksum errors."""
+    if isinstance(exc, HTTPError):
+        return exc.code in (408, 429) or exc.code >= 500
+    return isinstance(
+        exc, (URLError, HTTPException, ConnectionError, TimeoutError, ssl.SSLError, IncompleteDownload)
+    )
+
+
+def _download_with_retries(key, path, progress=None, notify=None):
+    size = ASSETS[key].size
+    attempt = 0
+    while True:
+        left = remaining(key, path)
+        try:
+            return download(key, path, progress)
+        except (OSError, HTTPException) as exc:
+            if remaining(key, path) < left:
+                attempt = 0
+            if not _connection_lost(exc) or attempt == len(RETRY_DELAYS):
+                raise
+            delay = RETRY_DELAYS[attempt]
+            attempt += 1
+            logging.warning("Open H3 download interrupted: %s", exc)
+            (notify or logging.info)(
+                f"Connection lost. Retry {attempt}/{len(RETRY_DELAYS)} in {delay} s   {path.name}"
+            )
+        deadline = time.monotonic() + delay
+        while (wait := deadline - time.monotonic()) > 0:
+            if progress:
+                progress(size - remaining(key, path), size)  # Also notices a cancel.
+            time.sleep(min(0.5, wait))
+
+
+def _shared_progress(progress, sizes):
+    """Yield a callback per file that reports its bytes as part of the whole set."""
+    total = sum(sizes)
+    done = 0
+    for size in sizes:
+        yield progress and (lambda n, _, start=done: progress(start + n, total))
+        done += size
+
+
 def install(missing, progress=None, notify=None, *, reserve=None):
     check_space(missing, reserve)
-    for i, (key, path) in enumerate(missing.items(), 1):
+    sizes = [ASSETS[key].size for key in missing]
+    reports = _shared_progress(progress, sizes)
+    for i, ((key, path), size, report) in enumerate(zip(missing.items(), sizes, reports, strict=True), 1):
         if notify:
-            notify(f"Downloading {i}/{len(missing)}   {path.name}")
-        download(key, path, progress)
+            notify(f"Downloading {i}/{len(missing)}   {path.name}   {format_size(size)}")
+        _download_with_retries(key, path, report, notify)
 
 
 def file_status(key, path, *, verify=False, notify=None, progress=None):
@@ -449,9 +506,10 @@ def _setup(keys, roots, action, *, filenames=None, notify=None, progress=None, c
     found, missing = locate(keys, roots, filenames)
     lines = []
     problems = []
-    for key, path in found.items():
+    reports = _shared_progress(progress, [path.stat().st_size for path in found.values()])
+    for (key, path), report in zip(found.items(), reports, strict=True):
         try:
-            label = file_status(key, path, verify=action == "verify", notify=notify, progress=progress)
+            label = file_status(key, path, verify=action == "verify", notify=notify, progress=report)
         except ValueError as exc:
             problems.append(str(exc))
             continue

@@ -399,13 +399,13 @@
         "Node name for S&R": "SaveVideo"
       },
       "widgets_values": [
-        "video/hummingbird_fl2va",
+        "video/hummingbird_fl2va_%OpenH3Regenerate.resolution%_strength%OpenH3Regenerate.start_sigma%",
         "auto",
         "auto",
         "auto"
       ],
       "widgets_values_named": {
-        "filename_prefix": "video/hummingbird_fl2va",
+        "filename_prefix": "video/hummingbird_fl2va_%OpenH3Regenerate.resolution%_strength%OpenH3Regenerate.start_sigma%",
         "format": "auto",
         "format.codec": "auto",
         "codec": "auto"

@@ -7,9 +7,10 @@ from comfy_api.latest import InputImpl, io, ui
 
 from . import caption, checkpoints, pipeline, preflight, weights
 from .decode import DECODERS, decode
-from .progress import stage
+from .progress import Progress, ready, stage
 
 CATEGORY = "video/Open H3"
+LATEST_CHECKPOINT = "Latest checkpoint"
 
 
 def _is_base(name):
@@ -55,11 +56,14 @@ def _preferred(keys, by_name):
 def _encoder_input():
     names = {Path(name).name.lower() for name in weights.model_filenames("text_encoders")}
     return io.Combo.Input(
-        "encoder", options=list(weights.ENCODERS), default=_preferred(weights.ENCODERS, names)
+        "encoder",
+        options=list(weights.ENCODERS),
+        default=_preferred(weights.ENCODERS, names),
+        tooltip="NVFP4 is 15.7 GB and doesn't need a Blackwell GPU. INT8 is 27.1 GB. You only need one.",
     )
 
 
-def _model_input(widget):
+def _model_input(widget, tooltip=None):
     # ComfyUI uses the option list as its inventory when checking for missing models.
     category, include, keys = MODEL_INPUTS[widget]
     defaults = [weights.ASSETS[key].name for key in keys]
@@ -70,7 +74,10 @@ def _model_input(widget):
     preferred = weights.ASSETS[_preferred(keys, by_name)].name
     installed.sort(key=lambda n: Path(n).name.lower() != preferred)
     return io.Combo.Input(
-        widget, options=installed + aliases, default=installed[0] if installed else preferred
+        widget,
+        options=installed + aliases,
+        default=installed[0] if installed else preferred,
+        tooltip=tooltip,
     )
 
 
@@ -108,9 +115,12 @@ class OpenH3Loader(io.ComfyNode):
             category=CATEGORY,
             description="Load a pruned MiniMax H3 base, Qwen3-VL and the video VAE. Use Ref2VA for IC or FL2VA for standard.",
             inputs=[
-                _model_input("base"),
-                _model_input("text_encoder"),
-                _model_input("video_vae"),
+                _model_input(
+                    "base",
+                    "Choose FL2VA for Open H3 Regenerate 2K, or Ref2VA for Open H3 Regenerate 2K IC.",
+                ),
+                _model_input("text_encoder", "Qwen3-VL 32B for MiniMax H3, in NVFP4 or INT8."),
+                _model_input("video_vae", "Full H3 video VAE. The optional fast decoder can't replace it."),
             ],
             outputs=[io.Model.Output(), io.Clip.Output(), io.Vae.Output()],
         )
@@ -146,6 +156,8 @@ class OpenH3Loader(io.ComfyNode):
                 elif other := _alternative("diffusion_models", _is_base):
                     workflow = "FL2VA" if variant == "ref2va" else "Ref2VA IC"
                     lines.append(f"To use the installed {other}, open a {workflow} workflow.")
+            if "vae" in missing and (other := _alternative("vae", _is_video_vae)):
+                lines.append(f"Select the installed VAE {other} in video_vae to reuse it.")
             lines.append(
                 "Run Download Open H3 Models if you need the missing files, then refresh node definitions. "
                 "Manual downloads are available at https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main"
@@ -170,7 +182,12 @@ class OpenH3DownloadModels(io.ComfyNode):
             description="Check installed files or download missing weights from Hugging Face. Connect report to Preview as Text.",
             is_output_node=True,
             inputs=[
-                io.Combo.Input("variant", options=["FL2VA", "Ref2VA IC", "both"]),
+                io.Combo.Input(
+                    "variant",
+                    options=["FL2VA", "Ref2VA IC", "both"],
+                    tooltip="FL2VA adds texture and handles short clips. Ref2VA IC stays closer to the draft. "
+                    "Plan for about 50 GB, 51 GB or 78 GB with the NVFP4 encoder.",
+                ),
                 _encoder_input(),
                 io.Boolean.Input(
                     "fast_decoder", default=False, tooltip="Include the optional 6.47 GB decoder."
@@ -236,7 +253,8 @@ class OpenH3ExampleVideo(io.ComfyNode):
         return io.NodeOutput(InputImpl.VideoFromFile(str(path)))
 
 
-def strength_input():
+def strength_input(shared=True):
+    """FL2VA's main creative control. Nodes that also run IC keep it under Advanced."""
     return io.Float.Input(
         "start_sigma",
         default=0.0,
@@ -244,10 +262,10 @@ def strength_input():
         max=1.0,
         step=0.01,
         optional=True,
-        advanced=True,
-        display_name="regeneration strength (FL2VA)",
+        advanced=shared,
+        display_name="regeneration strength" + (" (FL2VA)" if shared else ""),
         tooltip="0 uses the exact sampler preset. Try 0.8 for less redraw than the 3-step preset. "
-        "Higher values allow more change. Leave at 0 for IC.",
+        "Higher values allow more change." + (" Leave at 0 for IC." if shared else ""),
     )
 
 
@@ -436,7 +454,7 @@ def schema(ic):
                 default=False,
                 tooltip="Fetch missing adapters and upscaler (up to 9.1 GB). Selecting fast also allows a 6.5 GB decoder download.",
             ),
-            *([] if ic else [strength_input()]),
+            *([] if ic else [strength_input(shared=False)]),
             duration_input(),
             io.Combo.Input(
                 "checkpoint",
@@ -496,11 +514,28 @@ class OpenH3RefineLatent(io.ComfyNode):
                     [io.Video, io.Image, io.Latent],
                     tooltip="IC requires a video or RGB frames. FL2VA also accepts one native H3 draft latent.",
                 ),
-                io.Model.Input("model"),
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, default="", dynamic_prompts=False),
-                io.Combo.Input("resolution", options=list(pipeline.TARGETS), default="768p"),
-                io.Combo.Input("sampler", options=[*pipeline.STANDARD, *pipeline.IC]),
+                io.Model.Input(
+                    "model", tooltip="Pruned H3 base. FL2VA for 2 or 3 steps, Ref2VA for up3, up4 and hf8."
+                ),
+                io.Clip.Input("clip", tooltip="MiniMax H3 Qwen3-VL 32B."),
+                io.String.Input(
+                    "prompt",
+                    multiline=True,
+                    default="",
+                    dynamic_prompts=False,
+                    tooltip="Paste the original draft prompt. May be empty for IC.",
+                ),
+                io.Combo.Input(
+                    "resolution",
+                    options=list(pipeline.TARGETS),
+                    default="768p",
+                    tooltip="Start at 768p to check memory use. Preserve framing uses this as the bounding box.",
+                ),
+                io.Combo.Input(
+                    "sampler",
+                    options=[*pipeline.STANDARD, *pipeline.IC],
+                    tooltip="2 or 3 steps need the FL2VA base. up3, up4 and hf8 need Ref2VA.",
+                ),
                 seed_input(),
                 io.Combo.Input(
                     "draft_size",
@@ -518,7 +553,11 @@ class OpenH3RefineLatent(io.ComfyNode):
                     advanced=True,
                     tooltip="LMS Sharp strength for IC only.",
                 ),
-                io.Boolean.Input("download_missing", default=False),
+                io.Boolean.Input(
+                    "download_missing",
+                    default=False,
+                    tooltip="Fetch missing adapters and upscaler (up to 9.1 GB).",
+                ),
                 io.Boolean.Input(
                     "save_checkpoint",
                     default=True,
@@ -572,7 +611,13 @@ class OpenH3Decode(io.ComfyNode):
     @classmethod
     def execute(cls, latent, vae, decoder="standard", download_missing=False):
         pipeline.check_vae(vae)
-        return io.NodeOutput(*decode(latent, vae, decoder, download_missing))
+        bar = Progress(100)
+
+        def report(done):
+            bar.update(round(100 * done / len(latent["samples"])))
+
+        with ready("Video ready"):
+            return io.NodeOutput(*decode(latent, vae, decoder, download_missing, report))
 
 
 class OpenH3LoadCheckpoint(io.ComfyNode):
@@ -582,13 +627,30 @@ class OpenH3LoadCheckpoint(io.ComfyNode):
             node_id="OpenH3LoadCheckpoint",
             display_name="Load Open H3 Checkpoint",
             category=CATEGORY + "/advanced",
-            description="Select a saved refinement in output/open_h3_latents. Refresh node definitions for new files.",
-            inputs=[io.Combo.Input("checkpoint", options=["Choose a checkpoint", *checkpoints.filenames()])],
+            description="Load a saved refinement from output/open_h3_latents.",
+            inputs=[
+                io.Combo.Input(
+                    "checkpoint",
+                    options=["Choose a checkpoint", LATEST_CHECKPOINT, *checkpoints.filenames()],
+                    default=LATEST_CHECKPOINT,
+                    tooltip="Latest finds the newest file when you queue. Refresh node definitions to list new files.",
+                )
+            ],
             outputs=[io.Latent.Output(display_name="latent")],
         )
 
     @classmethod
+    def fingerprint_inputs(cls, checkpoint):
+        # The newest file can change between identical runs.
+        return checkpoints.latest() if checkpoint == LATEST_CHECKPOINT else checkpoint
+
+    @classmethod
     def execute(cls, checkpoint):
+        if checkpoint == LATEST_CHECKPOINT:
+            checkpoint = checkpoints.latest()
+            if checkpoint is None:
+                raise FileNotFoundError(f"No checkpoints found in {checkpoints.directory()}.")
+        stage(f"Loading {checkpoint}")
         return io.NodeOutput(checkpoints.load(checkpoint))
 
 

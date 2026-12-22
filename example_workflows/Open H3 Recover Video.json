@@ -44,10 +44,10 @@
         "cnr_id": "open-h3-regenerate-2k"
       },
       "widgets_values": [
-        "Choose a checkpoint"
+        "Latest checkpoint"
       ],
       "widgets_values_named": {
-        "checkpoint": "Choose a checkpoint"
+        "checkpoint": "Latest checkpoint"
       }
     },
     {
@@ -276,10 +276,10 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "### Recover a video without sampling again\n\n1. Refresh node definitions and select a saved file in **Load Open H3 Checkpoint**.\n2. Choose your full H3 video VAE. Start with **standard** if a fast decode failed.\n3. Queue the workflow. The decoder restores the frame count, framing, window blending and any saved soundtrack.\n\nCheckpoints live in **output/open_h3_latents**. This workflow only needs the video VAE."
+        "### Recover a video without sampling again\n\n1. **Load Open H3 Checkpoint** uses the newest saved file. For an older one, refresh node definitions and select it.\n2. Choose your full H3 video VAE. Start with **standard** if a fast decode failed.\n3. Queue the workflow. The decoder restores the frame count, framing, window blending and any saved soundtrack.\n\nCheckpoints live in **output/open_h3_latents**. This workflow only needs the video VAE."
       ],
       "widgets_values_named": {
-        "text": "### Recover a video without sampling again\n\n1. Refresh node definitions and select a saved file in **Load Open H3 Checkpoint**.\n2. Choose your full H3 video VAE. Start with **standard** if a fast decode failed.\n3. Queue the workflow. The decoder restores the frame count, framing, window blending and any saved soundtrack.\n\nCheckpoints live in **output/open_h3_latents**. This workflow only needs the video VAE."
+        "text": "### Recover a video without sampling again\n\n1. **Load Open H3 Checkpoint** uses the newest saved file. For an older one, refresh node definitions and select it.\n2. Choose your full H3 video VAE. Start with **standard** if a fast decode failed.\n3. Queue the workflow. The decoder restores the frame count, framing, window blending and any saved soundtrack.\n\nCheckpoints live in **output/open_h3_latents**. This workflow only needs the video VAE."
       },
       "title": "Quick start",
       "color": "#263238",

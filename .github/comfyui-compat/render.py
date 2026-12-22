@@ -188,6 +188,13 @@ def check_vae_shortcuts(vae):
         frames = vae.decode(part)[0]
         assert part.shape[2] < 37 and len(frames) >= minimum, (lo, hi)
         torch.testing.assert_close(frames[lo - offset : hi - offset], full[lo:hi])
+    # Large enough to need several tiles, like every real output size.
+    for tokens in (2, 7):
+        latent, seen = torch.randn(1, 24, tokens, 32, 32), []
+        with decode._tile_progress(vae, latent.shape, 1, seen.append):
+            vae.decode(latent)
+        assert len(seen) > 2 and seen == sorted(set(seen)) and 1 < seen[0] and seen[-1] == 2, seen
+    assert not vae.first_stage_model.decoder._forward_hooks
     pixels = torch.rand(124, 32, 32, 3)
     pixels[40:] = pixels[39]
     torch.testing.assert_close(video.encode_video(vae, pixels, 40), vae.encode(pixels))

@@ -421,13 +421,13 @@
         "Node name for S&R": "SaveVideo"
       },
       "widgets_values": [
-        "video/open_h3_motion_ic",
+        "video/open_h3_motion_ic_%OpenH3RegenerateIC.resolution%_motion%OpenH3RegenerateIC.motion_guidance%",
         "auto",
         "auto",
         "auto"
       ],
       "widgets_values_named": {
-        "filename_prefix": "video/open_h3_motion_ic",
+        "filename_prefix": "video/open_h3_motion_ic_%OpenH3RegenerateIC.resolution%_motion%OpenH3RegenerateIC.motion_guidance%",
         "format": "auto",
         "format.codec": "auto",
         "codec": "auto"

@@ -175,6 +175,12 @@ def check_canvas(browser, graphs, vue_nodes, installed=None):
                     actual = node["widgets"].get(key)
                     assert actual == value, (name, node["type"], key, value, actual)
             check_downloads(page, name, graph, installed)
+            prefixes = page.evaluate("""async () => {
+                const {output} = await window.app.graphToPrompt();
+                return Object.values(output)
+                    .filter(n => n.class_type === "SaveVideo").map(n => n.inputs.filename_prefix);
+            }""")
+            assert not any("%" in prefix for prefix in prefixes), (name, prefixes)
             print(f"Loaded {name}, Vue nodes = {vue_nodes}, INT8 installed = {bool(installed)}")
     except Exception:
         page.screenshot(path="canvas.png")

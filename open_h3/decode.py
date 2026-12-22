@@ -2,6 +2,7 @@
 
 import logging
 import math
+from contextlib import contextmanager
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
@@ -72,8 +73,7 @@ def _load_decoder(mode, download_missing, path):
                 "Install the fast decoder with Download Open H3 Models, enable download_missing, "
                 "or choose the standard decoder."
             )
-        stage("Downloading fast decoder")
-        weights.install({"fast_vae": path}, _file_progress())
+        weights.install({"fast_vae": path}, _file_progress(), notify=stage)
     else:
         info = path.stat()
         identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -148,6 +148,32 @@ def _decode_pass(vae, samples, minimum, height, width):
     return frames
 
 
+@contextmanager
+def _tile_progress(vae, shape, done, report):
+    """Report each tile of a standard decode. One pass at 2K can take over a minute."""
+    network = getattr(vae, "first_stage_model", None)
+    split = getattr(network, "split_tiles", None)
+    if report is None or split is None or not is_standard_h3_vae(vae):
+        yield
+        return
+    tokens, height, width = shape[-3:]
+    chunks = max(1, (tokens - 2) // 5)  # ComfyUI pads the shortest latent to one chunk.
+    total = chunks * len(split(height * 16)[0]) * len(split(width * 16)[0])
+    count = 0
+
+    def tile_done(_module, inputs, _output):
+        nonlocal count
+        count += len(inputs[0])
+        # ComfyUI starts the pass over if it runs out of memory, so the count can exceed the total.
+        report(done + min(1, count / total))
+
+    hook = network.decoder.register_forward_hook(tile_done)
+    try:
+        yield
+    finally:
+        hook.remove()
+
+
 def _standard_decode_slice(vae, z, length, count, lo, hi):
     """Return (latent_slice, frame_offset, minimum_frames) for standard H3 VAE chunked decode."""
     if not is_standard_h3_vae(vae) or z.shape[2] != latent_length(length):
@@ -201,7 +227,8 @@ def decode(latent, vae, decoder="standard", download_missing=False, report=None,
         if fast is None:
             stage(prefix + "Decoding video with standard VAE")
             z_sub, frame_offset, minimum = _standard_decode_slice(vae, z, length, count, lo, hi)
-            decoded = _decode_pass(vae, z_sub, minimum, h, w)
+            with _tile_progress(vae, z_sub.shape, i, report):
+                decoded = _decode_pass(vae, z_sub, minimum, h, w)
         decoded = decoded[lo - frame_offset : hi - frame_offset]
         if latent.get("open_h3_resize"):
             decoded = restore_size(decoded, out_w, out_h)
