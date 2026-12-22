@@ -482,8 +482,8 @@ def plan_install(keys, roots, allow_download=False, *, filenames=None):
     if missing and not allow_download:
         size = sum(ASSETS[key].size for key in missing)
         raise FileNotFoundError(
-            f"Open H3 needs these files. Enable download_missing (~{format_size(size)}) or install manually:\n"
-            + "\n".join(map(str, missing.values()))
+            f"Open H3 needs these files (~{format_size(size)}). Run Download Open H3 Models for a full install, "
+            "or enable download_missing to fetch only these:\n" + "\n".join(map(str, missing.values()))
         )
     return found, missing
 

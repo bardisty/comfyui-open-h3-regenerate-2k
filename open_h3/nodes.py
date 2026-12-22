@@ -400,9 +400,14 @@ def schema(ic):
                     + "Portrait inputs use a portrait canvas. Auto selects a pass length based on memory."
                 ),
             ),
-            io.Model.Input("model", tooltip=f"Pruned H3 {base} without additional Turbo or HyperFlow LoRAs."),
-            io.Clip.Input("clip", tooltip="MiniMax H3 Qwen3-VL 32B."),
-            io.Vae.Input("vae", tooltip="MiniMax H3 video VAE."),
+            # Lazy inputs let check_lazy_status run before ComfyUI loads the models.
+            io.Model.Input(
+                "model",
+                lazy=True,
+                tooltip=f"Pruned H3 {base} without additional Turbo or HyperFlow LoRAs.",
+            ),
+            io.Clip.Input("clip", lazy=True, tooltip="MiniMax H3 Qwen3-VL 32B."),
+            io.Vae.Input("vae", lazy=True, tooltip="MiniMax H3 video VAE."),
             io.String.Input(
                 "prompt",
                 multiline=True,
@@ -486,6 +491,10 @@ class OpenH3Regenerate(io.ComfyNode):
         return schema(False)
 
     @classmethod
+    def check_lazy_status(cls, **kwargs):
+        return pipeline.check_before_loading(**kwargs)
+
+    @classmethod
     def execute(cls, **kwargs):
         return io.NodeOutput(*pipeline.run(**kwargs))
 
@@ -494,6 +503,10 @@ class OpenH3RegenerateIC(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return schema(True)
+
+    @classmethod
+    def check_lazy_status(cls, **kwargs):
+        return pipeline.check_before_loading(**kwargs)
 
     @classmethod
     def execute(cls, **kwargs):
@@ -515,9 +528,11 @@ class OpenH3RefineLatent(io.ComfyNode):
                     tooltip="IC requires a video or RGB frames. FL2VA also accepts one native H3 draft latent.",
                 ),
                 io.Model.Input(
-                    "model", tooltip="Pruned H3 base. FL2VA for 2 or 3 steps, Ref2VA for up3, up4 and hf8."
+                    "model",
+                    lazy=True,
+                    tooltip="Pruned H3 base. FL2VA for 2 or 3 steps, Ref2VA for up3, up4 and hf8.",
                 ),
-                io.Clip.Input("clip", tooltip="MiniMax H3 Qwen3-VL 32B."),
+                io.Clip.Input("clip", lazy=True, tooltip="MiniMax H3 Qwen3-VL 32B."),
                 io.String.Input(
                     "prompt",
                     multiline=True,
@@ -563,7 +578,7 @@ class OpenH3RefineLatent(io.ComfyNode):
                     default=True,
                     tooltip="Keep a recoverable copy with audio in output/open_h3_latents.",
                 ),
-                io.Vae.Input("vae", optional=True, tooltip="Required for VIDEO or IMAGE drafts."),
+                io.Vae.Input("vae", optional=True, lazy=True, tooltip="Required for VIDEO or IMAGE drafts."),
                 io.Audio.Input(
                     "audio", optional=True, tooltip="Override the soundtrack or supply decoded H3 audio."
                 ),
@@ -574,6 +589,10 @@ class OpenH3RefineLatent(io.ComfyNode):
             ],
             outputs=[io.Latent.Output(display_name="latent"), io.String.Output(display_name="checkpoint")],
         )
+
+    @classmethod
+    def check_lazy_status(cls, **kwargs):
+        return pipeline.check_before_loading(**kwargs)
 
     @classmethod
     def execute(cls, save_checkpoint, vae=None, **kwargs):
@@ -595,7 +614,9 @@ class OpenH3Decode(io.ComfyNode):
             inputs=[
                 io.Latent.Input("latent"),
                 io.Vae.Input(
-                    "vae", tooltip="Full H3 video VAE for standard decoding and low-memory fallback."
+                    "vae",
+                    lazy=True,
+                    tooltip="Full H3 video VAE for standard decoding and low-memory fallback.",
                 ),
                 decoder_input(),
                 io.Boolean.Input(
@@ -607,6 +628,11 @@ class OpenH3Decode(io.ComfyNode):
             ],
             outputs=[io.Video.Output(display_name="video"), io.Image.Output(display_name="frames")],
         )
+
+    @classmethod
+    def check_lazy_status(cls, vae=None, **_):
+        # Load Open H3 Models also provides the base. Let Refine Latent check its settings before it runs.
+        return ["vae"] if vae is None else []
 
     @classmethod
     def execute(cls, latent, vae, decoder="standard", download_missing=False):

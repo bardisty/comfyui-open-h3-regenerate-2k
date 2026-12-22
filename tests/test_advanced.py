@@ -79,6 +79,84 @@ class Advanced(unittest.TestCase):
             caption.describe(clip, key, "", 64)
 
 
+class EarlyChecks(unittest.TestCase):
+    def setUp(self):
+        mock = patch.object(pipeline, "find_files", return_value=({}, {}))
+        self.find = mock.start()
+        self.addCleanup(mock.stop)
+
+    def check(self, sampler="up3", draft=None, **changes):
+        settings = {
+            "draft": torch.zeros(120, 32, 64, 3) if draft is None else draft,
+            "prompt": "road",
+            "resolution": "768p",
+            "draft_size": "auto",
+            "sampler": sampler,
+            "download_missing": False,
+            "seed": 1,
+            "model": None,
+            "clip": None,
+            "vae": None,
+        }
+        settings.update(changes)
+        return pipeline.check_before_loading(**{k: v for k, v in settings.items() if v != "unconnected"})
+
+    def test_asks_only_for_connected_models_that_are_not_loaded(self):
+        self.assertEqual(self.check(), ["model", "clip", "vae"])
+        self.assertEqual(self.check(clip=object()), ["model", "vae"])
+        latent = {"samples": torch.zeros(1, 24, 7, 48, 84)}
+        self.assertEqual(self.check("3 steps", latent, vae="unconnected"), ["model", "clip"])
+        self.find.reset_mock()
+        # ComfyUI asks again once the models are ready. refine() repeats the checks with exact values.
+        self.assertEqual(self.check("3 steps", prompt="", model=1, clip=1, vae=1), [])
+        self.find.assert_not_called()
+
+    def test_mistakes_stop_before_loading(self):
+        def video(seconds):
+            return Mock(get_duration=Mock(return_value=seconds))
+
+        for message, sampler, changes in (
+            ("Describe the scene", "2 steps", {"prompt": " \n"}),
+            ("start_sigma", "up4", {"start_sigma": 0.8}),
+            ("Motion guidance", "up3", {"motion_guidance": 2}),
+            ("Use a 384p", "up3", {"draft_size": "768p"}),
+            ("Got 112 frames", "up3", {"draft": torch.zeros(112, 2, 2, 3)}),
+            ("Got 96 frames", "hf8", {"draft": video(4.0)}),
+            ("IC needs the original", "up3", {"draft": {"samples": None}}),
+            ("not a batch", "3 steps", {"draft": {"samples": torch.zeros(2, 24, 37, 4, 2)}}),
+            ("both encoder and decoder", "3 steps", {"vae": "unconnected"}),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                if "batch" in message:
+                    changes["draft"].update(open_h3_window_starts=[0, 85], open_h3_frame_count=209)
+                self.check(sampler, **changes)
+        self.find.assert_not_called()
+
+    def test_uncertain_clip_lengths_are_left_to_the_exact_check(self):
+        for duration in (Mock(return_value=109 / 24), Mock(side_effect=ValueError("no duration"))):
+            self.check(draft=Mock(get_duration=duration))
+        unread = Mock()
+        self.check("3 steps", unread)
+        unread.get_duration.assert_not_called()
+        unread.get_components.assert_not_called()
+
+    def test_looks_for_the_files_the_render_uses(self):
+        small = {"samples": torch.zeros(1, 24, 7, 48, 84)}
+        for upscale, sampler, changes in (
+            (True, "3 steps", {}),
+            (False, "3 steps", {"draft_size": "768p"}),
+            (True, "up3", {"resolution": "2K"}),
+            (False, "hf8", {"resolution": "2K"}),
+            (False, "3 steps", {"draft": small}),
+            (True, "3 steps", {"draft": small, "resolution": "2K"}),
+        ):
+            with self.subTest(sampler=sampler, changes=list(changes)):
+                self.check(sampler, sharp=0.5, decoder="fast", **changes)
+                self.assertEqual(
+                    self.find.call_args.args, (sampler in pipeline.IC, upscale, 0.5, "fast", False)
+                )
+
+
 class Recovery(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
