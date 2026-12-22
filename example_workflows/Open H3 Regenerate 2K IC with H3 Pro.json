@@ -410,13 +410,13 @@
         "Node name for S&R": "SaveVideo"
       },
       "widgets_values": [
-        "video/open_h3_ic",
+        "video/open_h3_ic_%OpenH3RegenerateIC.resolution%_%OpenH3RegenerateIC.sampler%_sharp%OpenH3RegenerateIC.sharp%",
         "auto",
         "auto",
         "auto"
       ],
       "widgets_values_named": {
-        "filename_prefix": "video/open_h3_ic",
+        "filename_prefix": "video/open_h3_ic_%OpenH3RegenerateIC.resolution%_%OpenH3RegenerateIC.sampler%_sharp%OpenH3RegenerateIC.sharp%",
         "format": "auto",
         "format.codec": "auto",
         "codec": "auto"

@@ -87,8 +87,9 @@ def _file_signature(path):
 
 def check_base(model, ic):
     dit = model.get_model_object("diffusion_model")
-    expected = "ref2va" if ic else "fl2va"
-    message = f"Load the pruned MiniMax H3 {expected.upper()} video model, e.g. minimax_h3_{expected}_pruned_int8_convrot.safetensors."
+    expected, other = ("ref2va", "fl2va") if ic else ("fl2va", "ref2va")
+    model_name = f"the pruned MiniMax H3 {expected.upper()} video model, e.g. minimax_h3_{expected}_pruned_int8_convrot.safetensors."
+    message = f"Load {model_name}"
     if (
         not getattr(dit, "use_adaln_curves", False)
         or len(dit.blocks) != BLOCKS
@@ -98,8 +99,12 @@ def check_base(model, ic):
     ):
         raise ValueError(message)
     digest = hashlib.sha256(dit.adaln_t_table.detach().float().cpu().numpy().tobytes()).hexdigest()
-    if digest != (REF_HASH if ic else FL_HASH):
-        raise ValueError("The base model has the wrong H3 time curve. " + message)
+    if digest == (REF_HASH if ic else FL_HASH):
+        return
+    if digest == (FL_HASH if ic else REF_HASH):
+        node = "Open H3 Regenerate 2K (2 or 3 steps)" if ic else "Open H3 Regenerate 2K IC (up3, up4 or hf8)"
+        raise ValueError(f"The loaded base is {other.upper()}. Use it with {node}, or load {model_name}")
+    raise ValueError("The base model has the wrong H3 time curve. " + message)
 
 
 def targets(root, rows):

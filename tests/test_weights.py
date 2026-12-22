@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from open_h3 import pipeline, weights
 
@@ -67,13 +68,65 @@ class Weights(unittest.TestCase):
         rest = io.BytesIO(b"123")
         rest.headers = {"Content-Range": "bytes 3-5/6"}
         rest.status = 206
-        network.side_effect = [first, rest]
-        with self.assertRaisesRegex(OSError, "Incomplete"):
+        network.side_effect = [first, OSError("disk"), rest]
+        with patch.object(weights, "RETRY_DELAYS", (0,)), self.assertRaisesRegex(OSError, "disk"):
             weights.resolve(["test"], self.roots, True)
         self.assertFalse(self.path.exists())
         weights.resolve(["test"], self.roots, True)
         self.assertEqual(network.call_args.args[0].headers["Range"], "bytes=3-")
         self.assertEqual(self.path.read_bytes(), b"abc123")
+
+    @patch.object(weights, "urlopen")
+    def test_dropped_connections_resume_and_give_up_only_without_new_bytes(self, network):
+        def response(data, start):
+            body = io.BytesIO(data)
+            body.status = 206 if start else 200
+            body.headers = {"Content-Range": f"bytes {start}-5/6"}
+            return body
+
+        lost = URLError("offline")
+        # Two failures in a row are allowed here. New bytes in between start the count again.
+        network.side_effect = [lost, lost, response(b"abc", 0), lost, response(b"123", 3)]
+        messages = []
+        with patch.object(weights, "RETRY_DELAYS", (0, 0)):
+            weights.resolve(["test"], self.roots, True, notify=messages.append)
+            self.assertEqual(self.path.read_bytes(), b"abc123")
+            self.assertEqual([m.split("Retry ")[1][:3] for m in messages[1:]], ["1/2", "2/2", "1/2", "2/2"])
+            self.path.unlink()
+            for error, calls in (
+                (lost, 3),
+                (HTTPError("", 503, "busy", {}, None), 3),
+                (HTTPError("", 404, "gone", {}, None), 1),
+                (PermissionError("denied"), 1),
+            ):
+                network.reset_mock()
+                network.side_effect = error
+                with self.subTest(error=error), self.assertRaises(type(error)):
+                    weights.resolve(["test"], self.roots, True, notify=messages.append)
+                self.assertEqual(network.call_count, calls)
+
+    @patch.object(weights, "urlopen", side_effect=URLError("offline"))
+    def test_cancel_during_a_retry_pause(self, network):
+        class Cancel(BaseException):
+            pass
+
+        with self.assertRaises(Cancel):
+            weights.resolve(["test"], self.roots, True, Mock(side_effect=Cancel), Mock())
+        network.assert_called_once()
+
+    @patch.object(weights, "urlopen")
+    def test_progress_covers_every_file_and_never_goes_back(self, network):
+        response = Mock(status=200)
+        response.__enter__ = lambda r: r
+        response.__exit__ = lambda *_: None
+        response.read = Mock(side_effect=[b"abc", b"123", b""] * 2)
+        network.return_value = response
+        second = replace(weights.ASSETS["test"], path="second.safetensors")
+        with patch.dict(weights.ASSETS, second=second):
+            for action, expected in (("download missing", [3, 6, 9, 12]), ("verify", [6, 12])):
+                seen = []
+                weights.setup(["test", "second"], self.roots, action, progress=lambda *v, s=seen: s.append(v))
+                self.assertEqual(seen, [(n, 12) for n in expected])
 
     @patch.object(weights, "urlopen")
     def test_oversized_download_stops_and_is_removed(self, network):

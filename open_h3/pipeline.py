@@ -11,7 +11,7 @@ from . import checkpoints, weights
 from .adapters import BLOCKS, LARGE_PASS_TOKENS, Refinement, check_base
 from .decode import available_memory, check_decoder_memory, decode, prepare_decoder
 from .motion import MotionGuide, encode_guide
-from .progress import stage
+from .progress import Progress, ready, stage
 from .video import (
     FPS,
     MAX_SINGLE,
@@ -29,9 +29,9 @@ from .weights import disk_space, model_filenames, required
 
 # (computed width, computed height, displayed height)
 TARGETS = {
-    "2K": (2560, 1440, 1440),
-    "1080p": (1920, 1088, 1080),
     "768p": (1344, 768, 768),
+    "1080p": (1920, 1088, 1080),
+    "2K": (2560, 1440, 1440),
     "4K": (3840, 2176, 2160),
 }
 DRAFTS = {"768p": (1344, 768), "576p": (1024, 576), "512p": (896, 512), "384p": (672, 384)}
@@ -130,6 +130,13 @@ def check_vae(vae):
             "Connect a MiniMax H3 video VAE with both encoder and decoder, "
             "such as minimax_h3_video_vae_fp16.safetensors."
         )
+
+
+def check_clip(clip):
+    """Catch another text encoder before any encoding. A wrapper without a tokenizer name is checked later."""
+    name = getattr(getattr(clip, "tokenizer", None), "clip", None)
+    if isinstance(name, str) and name != "qwen3vl_32b":
+        raise ValueError(f"Use the MiniMax H3 Qwen3-VL 32B text encoder (CLIP type minimax), not {name}.")
 
 
 def encode_prompt(clip, prompt, pixels, ic, *, sampled=False):
@@ -292,12 +299,12 @@ def refine(
 ):
     import comfy.model_management as mm
     import folder_paths
-    from comfy.utils import ProgressBar
 
     ic = sampler in IC
     if not 0 <= motion_guidance <= 1:
         raise ValueError("Motion guidance must be between 0 and 1.")
     check_base(model, ic)
+    check_clip(clip)
     if not ic and not prompt.strip():
         raise ValueError("Describe the scene or paste the original H3 prompt.")
     sigmas = schedule(sampler, start_sigma)
@@ -343,12 +350,11 @@ def refine(
         keys.append("fast_vae")
     categories = {weights.ASSETS[key].category for key in keys}
     roots = {key: [Path(p) for p in folder_paths.get_folder_paths(key)] for key in categories}
-    download_bar = ProgressBar(100) if download_missing else None
+    download_bar = Progress(100)
 
     def report(done, total):
         mm.throw_exception_if_processing_interrupted()
-        if download_bar is not None:
-            download_bar.update_absolute(100 * done // total)
+        download_bar.update(100 * done // total)
 
     def check_storage(length):
         need = temporary_bytes(
@@ -391,14 +397,13 @@ def refine(
             f"{'Ref2VA IC' if ic else 'FL2VA'}   {out_w} x {out_h}   {count} frames at {FPS} fps   "
             f"{framing}   {sampler}   {len(starts)} pass(es)   audio {'yes' if audio is not None else 'no'}"
         )
-        bar = progress or ProgressBar(units * len(starts))
-        if progress is not None:
-            # The combined nodes decode after writing the recovery checkpoint.
-            bar.total = (units + BLOCKS) * len(starts)
+        bar = progress or Progress()
+        # The combined nodes decode after writing the recovery checkpoint.
+        bar.start((units + (BLOCKS if progress else 0)) * len(starts))
 
         def on_block(step, index):
             mm.throw_exception_if_processing_interrupted()
-            bar.update_absolute(sample_base + step * BLOCKS + index)
+            bar.update(sample_base + step * BLOCKS + index)
 
         n_passes = len(starts)
         prep_total = n_passes * BLOCKS
@@ -438,7 +443,7 @@ def refine(
             if ic:
                 prompt_frames.append(pixels if n_passes == 1 else pixels[::12].contiguous())
             del pixels
-            bar.update_absolute((index + 1) * BLOCKS // 3)
+            bar.update((index + 1) * BLOCKS // 3)
 
         positives = []
         if ic:
@@ -451,13 +456,13 @@ def refine(
                 else:
                     positives.append(encode_prompt(clip, prompt, prompt_frames[index], True, sampled=True))
                 prompt_frames[index] = None
-                bar.update_absolute(n_passes * BLOCKS // 3 + (index + 1) * BLOCKS // 3)
+                bar.update(n_passes * BLOCKS // 3 + (index + 1) * BLOCKS // 3)
         else:
             mm.throw_exception_if_processing_interrupted()
             stage("Pass 1/" + f"{n_passes}   Encoding prompt")
             positive = encode_prompt(clip, prompt, None, False)
             positives = [positive] * n_passes
-            bar.update_absolute(2 * n_passes * BLOCKS // 3)
+            bar.update(2 * n_passes * BLOCKS // 3)
         del prompt_frames
 
         initials = []
@@ -475,7 +480,7 @@ def refine(
             initials.append(initial)
             if not ic:
                 references[index] = None
-            bar.update_absolute(round(prep_total * (2 + (index + 1) / n_passes) / 3))
+            bar.update(round(prep_total * (2 + (index + 1) / n_passes) / 3))
 
         patched = model.clone()
         refinement = Refinement(patched, paths, sigmas, sharp, on_block, frames=length)
@@ -505,7 +510,7 @@ def refine(
             samples = sample(window_model, refinement, positive, initial, reference if ic else None, seed)
             latents.append(samples.cpu())
             del reference, initial, samples, window_model, guide, positive
-            bar.update_absolute(sample_base + step_units)
+            bar.update(sample_base + step_units)
 
         latent = {
             "samples": latents[0] if len(starts) == 1 else torch.cat(latents, dim=0),
@@ -533,6 +538,7 @@ def refine(
     return passes(length)
 
 
+@ready("Video ready")
 def run(
     draft,
     model,
@@ -552,10 +558,8 @@ def run(
     framing="preserve",
     motion_guidance=0.0,
 ):
-    from comfy.utils import ProgressBar
-
     render_decoder = _RenderDecoder(decoder) if decoder != "standard" else None
-    progress = ProgressBar(1)
+    progress = Progress()
     latent = refine(
         draft,
         model,
@@ -588,21 +592,31 @@ def run(
             )
 
     def report(done):
-        progress.update_absolute(progress.total - (len(latent["samples"]) - done) * BLOCKS)
+        progress.update(progress.total - round((len(latent["samples"]) - done) * BLOCKS))
 
     fast = render_decoder.fast if render_decoder else None
     try:
         video, frames = decode(
             latent, vae, decoder if fast is not None else "standard", report=report, fast=fast
         )
-    except Exception:
-        if path:
-            logging.error("Open H3 decode stopped. Load %s with Load Open H3 Checkpoint.", path)
-        raise
+    except BaseException as exc:  # ComfyUI's cancel isn't an Exception.
+        if path is None:
+            raise
+        hint = (
+            f"The sampled video is saved as {path.name}. Use the Open H3 Recover Video workflow to decode it."
+        )
+        stage(hint, level=logging.WARNING)
+        if not isinstance(exc, Exception):
+            raise
+        # ComfyUI's error dialog only shows this text. It needs the original type to recognize an OOM.
+        message = f"{exc}\n\n{hint}"
+        exc.args = (message,)
+        if str(exc) == message:
+            raise
+        raise RuntimeError(message) from exc
     if path and checkpoint == "on failure":
         try:
             path.unlink(missing_ok=True)
         except OSError:
             logging.warning("Could not remove Open H3 checkpoint %s", path)
-    stage("Video ready")
     return video, frames, latent

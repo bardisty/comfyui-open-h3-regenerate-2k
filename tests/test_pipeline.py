@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import unittest
@@ -160,6 +161,40 @@ class ReleaseRecipes(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "cancel"):
             ref.project(linear, 0, x)
         self.assertEqual(linear.call_count, 2)
+
+
+class ModelInputs(unittest.TestCase):
+    def test_wrong_base_names_the_refiner_that_uses_it(self):
+        table = torch.rand(1025, 8)
+        digest = hashlib.sha256(table.numpy().tobytes()).hexdigest()
+        dit = SimpleNamespace(
+            use_adaln_curves=True,
+            blocks=range(adapters.BLOCKS),
+            audio_latents_dim=32,
+            final_layer=SimpleNamespace(pdd_steps=1),
+            adaln_t_table=table,
+        )
+        model = Mock()
+        model.get_model_object.return_value = dit
+        for loaded, ic, message in (
+            ("REF_HASH", False, "loaded base is REF2VA. Use it with Open H3 Regenerate 2K IC"),
+            ("FL_HASH", True, r"loaded base is FL2VA. Use it with Open H3 Regenerate 2K \(2 or 3 steps"),
+            ("other", False, "wrong H3 time curve"),
+        ):
+            hashes = {"REF_HASH": "", "FL_HASH": "", loaded: digest}
+            hashes.pop("other", None)
+            with self.subTest(loaded=loaded), patch.multiple(adapters, **hashes):
+                with self.assertRaisesRegex(ValueError, message):
+                    adapters.check_base(model, ic)
+                if loaded != "other":
+                    adapters.check_base(model, not ic)
+
+    def test_wrong_text_encoder_is_rejected_by_name(self):
+        for name in ("qwen3vl_4b", "clip_l"):
+            with self.assertRaisesRegex(ValueError, f"not {name}"):
+                pipeline.check_clip(SimpleNamespace(tokenizer=SimpleNamespace(clip=name)))
+        pipeline.check_clip(SimpleNamespace(tokenizer=SimpleNamespace(clip="qwen3vl_32b")))
+        pipeline.check_clip(SimpleNamespace())  # encode_prompt still checks a wrapped encoder.
 
 
 class VideoInputs(unittest.TestCase):

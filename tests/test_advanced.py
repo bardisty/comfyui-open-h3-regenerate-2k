@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 import sys
 import tempfile
 import unittest
@@ -197,15 +198,58 @@ class Recovery(unittest.TestCase):
                 save.assert_not_called()
             pipeline.run(*self.args, checkpoint="keep")
             self.assertEqual(len(checkpoints.filenames()), 1)
-            with (
-                patch.object(pipeline, "decode", side_effect=RuntimeError("failed")),
-                self.assertLogs(level="ERROR"),
-                self.assertRaisesRegex(RuntimeError, "failed"),
+            for path in checkpoints.directory().iterdir():
+                path.unlink()
+
+            class Cancel(BaseException):
+                pass
+
+            for error, kind in (
+                (torch.OutOfMemoryError("failed"), torch.OutOfMemoryError),
+                (OSError(28, "failed"), RuntimeError),  # Ignores a new message, so it needs a wrapper.
+                (Cancel("failed"), Cancel),
             ):
-                pipeline.run(*self.args)
-            self.assertEqual(len(checkpoints.filenames()), 2)
-            for name in checkpoints.filenames():
+                with (
+                    self.subTest(error=error),
+                    patch.object(pipeline, "decode", side_effect=error),
+                    self.assertLogs(level="WARNING") as logs,
+                    self.assertRaisesRegex(kind, "failed") as raised,
+                ):
+                    pipeline.run(*self.args)
+                (name,) = checkpoints.filenames()
+                self.assertIn(name, logs.output[0])
+                # Only an error opens ComfyUI's dialog.
+                self.assertEqual(name in str(raised.exception), kind is not Cancel)
                 torch.testing.assert_close(checkpoints.load(name), self.latent)
+                checkpoints.directory().joinpath(name).unlink()
+
+    def test_checkpoint_names_and_latest(self):
+        self.assertIsNone(checkpoints.latest())
+        first, second = (checkpoints.save(self.latent) for _ in range(2))
+        self.assertRegex(first.name, r"^h3_\d{8}_\d{6}_30x64_9s_[0-9a-f]{10}\.safetensors$")
+        os.utime(first, (1, 1))
+        self.assertEqual(checkpoints.latest(), second.name)
+        renamed = first.rename(first.with_name("z.safetensors"))
+        self.assertEqual(checkpoints.latest(), second.name)
+        second.unlink()
+        self.assertEqual(checkpoints.latest(), renamed.name)
+
+    def test_final_text_keeps_warnings(self):
+        fast = Mock()
+        fast.decode.side_effect = torch.OutOfMemoryError("full")
+        with (
+            patch.object(pipeline, "refine", return_value=self.latent),
+            patch.object(pipeline, "prepare_decoder"),
+            patch.object(decode, "_fits_memory", return_value=True),
+            self.assertLogs(level="INFO") as logs,
+        ):
+            decoder = pipeline._RenderDecoder("fast", fast)
+            with patch.object(pipeline, "_RenderDecoder", return_value=decoder):
+                pipeline.run(*self.args, decoder="fast")
+            pipeline.run(*self.args)
+        final = [line for line in logs.output if "Video ready" in line]
+        self.assertIn("Fast decoder unavailable (full). Using the connected VAE.", final[0])
+        self.assertTrue(final[1].endswith("Video ready"))
 
     def test_fast_decoder_fallback(self):
         fast = Mock()
@@ -609,8 +653,20 @@ class Recovery(unittest.TestCase):
             sample = stack.enter_context(patch.object(pipeline, "sample"))
             window = torch.zeros(1, 24, 37, 2, 4)
             sample.side_effect = [torch.OutOfMemoryError(), window, window]
-            with self.assertLogs(level="WARNING"):
-                result = pipeline.refine(*inputs)
+            bars = []
+
+            def new_bar(total):
+                bars.append(Mock(total=total))
+                return bars[-1]
+
+            progress = pipeline.Progress()
+            with (
+                patch.object(self.modules["comfy.utils"], "ProgressBar", new_bar),
+                self.assertLogs(level="WARNING"),
+            ):
+                result = pipeline.refine(*inputs, progress=progress)
+            # The first attempt got further than the second one starts, so it needs a new bar.
+            self.assertEqual([bar.total for bar in bars[1:]], [5 * pipeline.BLOCKS, 10 * pipeline.BLOCKS])
             self.assertEqual([len(c.args[0]) for c in self.vae.encode.call_args_list], [158, 124, 124])
             self.assertEqual(result["open_h3_window_starts"], [0, 26])
             sample.side_effect = torch.OutOfMemoryError()

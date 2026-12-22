@@ -101,7 +101,7 @@ Even after **Download All**, run setup for the adapters and upscaler. It reuses 
 1. Open [Download Open H3 Models](example_workflows/Download%20Open%20H3%20Models.json). Choose `FL2VA`, `Ref2VA IC` or `both`. Leave **fast_decoder** off for your first run.
 2. Check **encoder**. New installations default to `nvfp4`. If you have the H3 32B INT8 encoder alone, the examples select `int8` automatically and skip the 15.7 GB NVFP4 download.
 3. Queue with **action** set to `check`. **Preview as Text** lists installed files, missing files and remaining download size. It warns if a drive is short on space. Check mode works offline.
-4. If anything is missing, choose `download missing` and queue again. This fetches the base model, text encoder, video VAE, adapters and upscaler from Hugging Face. Queue again after an interruption to resume.
+4. If anything is missing, choose `download missing` and queue again. This fetches the base model, text encoder, video VAE, adapters and upscaler from Hugging Face. Dropped connections are retried. If the download still stops, queue again to resume.
 5. Refresh node definitions or restart ComfyUI. To check the SHA-256 hashes of installed files, set **action** to `verify` and queue again. Turn on **fast_decoder** to include [StreamRender](docs/REFERENCE.md#optional-fast-decoder).
 
 The refiner's **download_missing** switch only fetches auxiliary files. Use the download workflow for base models. [Manual downloads](docs/REFERENCE.md#base-files) | [Offline installation](docs/REFERENCE.md#adapters-and-offline-setup)
@@ -111,11 +111,11 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 1. Open [Standard](example_workflows/Open%20H3%20Regenerate%202K.json) or [IC](example_workflows/Open%20H3%20Regenerate%202K%20IC.json) to match the model you installed. Both work without MiniMax H3 Pro.
 2. Choose a short clip in **Load Video**, or upload the [five-second hummingbird draft](docs/examples/hummingbird.mp4). **Load Open H3 Models** finds the example filenames in subfolders. If you have both encoders, it defaults to NVFP4. Use **text_encoder** to switch.
 3. Describe the subject and movement, for example “A hummingbird slowly lifts its bill. Sunlight catches its green and orange feathers.” You can also paste the original prompt or leave it blank for IC.
-4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/`.
+4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/` with the resolution and strength in the filename.
 5. Check the motion and fine detail. Keep the seed fixed and try `1080p` or `2K` when you're happy with the result.
 
 <p align="center">
-  <a href="docs/images/workflow.png"><img src="docs/images/workflow.png" width="840" alt="The Standard starter workflow in ComfyUI. Load Video connects to draft, Load Open H3 Models connects to model, clip and vae, and the refiner's video output connects to Save Video. The refiner shows the prompt, 768p resolution, 3 steps and preserve framing."></a>
+  <a href="docs/images/workflow.png"><img src="docs/images/workflow.png" width="840" alt="The Standard starter workflow in ComfyUI. Load Video connects to draft, Load Open H3 Models connects to model, clip and vae, and the refiner's video output connects to Save Video. The refiner shows the prompt, 768p resolution, 3 steps, regeneration strength 0 and preserve framing."></a>
 </p>
 
 **Checking a longer clip first?** Open [Open H3 Preflight](example_workflows/Open%20H3%20Preflight.json), select your video and match the intended sampler and settings. Queue it to [check the clip and estimate disk space](docs/REFERENCE.md#preflight) without loading models. The report also shows output dimensions, frame count and estimated passes. The `auto` pass count can change with available memory.
@@ -145,7 +145,7 @@ Each time covers one 5-second, 2560 × 1440 render on the RTX 5080 above. ComfyU
 
 ## How much should the model redraw?
 
-For FL2VA, open **Advanced → regeneration strength** (`start_sigma`). **Zero selects the sampler preset.** With three steps, the preset allows more change than `0.8`. Keep the seed fixed when comparing settings.
+For FL2VA, set **regeneration strength** (`start_sigma`). **Zero selects the sampler preset.** With three steps, the preset allows more change than `0.8`. Keep the seed fixed when comparing settings.
 
 | Strength | What to expect with three steps |
 | --- | --- |
@@ -176,13 +176,13 @@ For IC, start with `up3`. Try `up4` for more change or `hf8` for eight steps sta
 | Missing model or interrupted download | Run [model setup](#model-downloads) again and refresh node definitions. Select the installed filenames in the loader. |
 | SHA-256 mismatch | If `verify` flags an installed file, move it outside your model folders. Run [model setup](#model-downloads) with `download missing` to retry. |
 | Missing Fast Sampling node | Install MiniMax H3 Pro for the demos or use a [starter workflow](#first-run). |
-| Wrong H3 time curve | Select the pruned Ref2VA base for IC or pruned FL2VA for standard. |
+| Wrong base or H3 time curve | Select the pruned Ref2VA base for IC or pruned FL2VA for standard. |
 | Cannot convert a frame to RGB or read the audio | Re-encode the source from the original footage, then run [Preflight](docs/REFERENCE.md#preflight) on the new file. |
 | Edges are missing | Set framing to `preserve` and refine again. [Check output dimensions](docs/REFERENCE.md#keep-the-whole-frame). |
 | GPU memory runs out | Try `768p`, `draft_size = auto` and the standard decoder. For long clips, try `long_video = windows`. |
 | Fast decoder switches to the connected VAE | Check the node message or ComfyUI console. If VRAM is low, reduce the resolution. If the decoder file is missing or invalid, [check the installation](docs/REFERENCE.md#optional-fast-decoder). |
-| Progress pauses during decoding | Decoding can take minutes after sampling finishes. Check the stage text and ComfyUI console. |
-| Decoding failed | [Recover the video](docs/REFERENCE.md#recover-a-video) from the checkpoint in `output/open_h3_latents/`. Use `checkpoint = keep` to protect against export failures too. |
+| Progress pauses during decoding | Decoding can take minutes after sampling finishes. The fast decoder only moves the bar after each pass. Check the stage text and ComfyUI console. |
+| Decoding failed or was canceled | [Recover the video](docs/REFERENCE.md#recover-a-video) from the checkpoint named in the error or console. Use `checkpoint = keep` to protect against export failures too. |
 
 Still stuck? [Report a bug](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/issues/new?template=bug_report.yml). Only a short description is required.
 

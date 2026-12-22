@@ -25,6 +25,12 @@ def filenames():
     return sorted((p.name for p in directory().glob("*.safetensors") if p.is_file()), reverse=True)
 
 
+def latest():
+    """Go by modification time. A renamed file no longer sorts by date."""
+    files = [p for p in directory().glob("*.safetensors") if p.is_file()]
+    return max(files, key=lambda p: p.stat().st_mtime_ns).name if files else None
+
+
 def layout(latent):
     z = latent["samples"]
     if (
@@ -71,7 +77,8 @@ def save(latent):
         data["waveform"] = audio["waveform"].detach().cpu().contiguous()
     root = directory()
     root.mkdir(parents=True, exist_ok=True)
-    path = root / f"h3_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:10]}.safetensors"
+    clip = f"{crop[0]}x{crop[1]}_{max(1, round(count / FPS))}s"
+    path = root / f"h3_{datetime.now():%Y%m%d_%H%M%S}_{clip}_{uuid4().hex[:10]}.safetensors"
     part = path.with_suffix(".part")
     try:
         save_file(data, part, metadata={FORMAT: json.dumps(meta)})
