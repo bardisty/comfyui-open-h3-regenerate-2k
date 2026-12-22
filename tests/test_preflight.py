@@ -7,7 +7,7 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import torch
 
@@ -26,7 +26,18 @@ class Preflight(unittest.TestCase):
             get_folder_paths=lambda category: [self.root / category],
             get_temp_directory=lambda: self.root,
         )
-        modules = patch.dict(sys.modules, {"folder_paths": folders})
+        self.mm = Mock(get_free_memory=Mock(return_value=64_000_000_000))
+        video = SimpleNamespace(VideoFromFile=type("File", (), {}), VideoFromList=type("Joined", (), {}))
+        modules = patch.dict(
+            sys.modules,
+            {
+                "folder_paths": folders,
+                "comfy": SimpleNamespace(model_management=self.mm),
+                "comfy.model_management": self.mm,
+                "comfy_api.latest": SimpleNamespace(InputImpl=video),
+            },
+        )
+        self.video = video
         modules.start()
         self.addCleanup(modules.stop)
         self.frames = torch.zeros(1).expand(120, 576, 1024, 3)
@@ -77,6 +88,32 @@ class Preflight(unittest.TestCase):
         self.assertIn("163841639 x 124 internal frames", report)
         self.assertIn("Insufficient temporary space", report)
 
+    def test_source_memory_is_reported_for_files(self):
+        minute = ((1920, 1080), 1800, 30, "yes")
+        file, joined = self.video.VideoFromFile(), self.video.VideoFromList()
+        file.get_stream_source = lambda: "clip.mp4"
+        av = MagicMock()
+        av.open.return_value.__enter__.return_value.format.name = "mov,mp4,m4a,3gp,3g2,mj2"
+        for draft, free, expected, warning in (
+            (file, 100, True, None),
+            (file, 64, True, "in parts"),
+            (joined, 64, True, None),
+            (joined, 40, True, "single MP4"),
+            (None, 1, False, None),
+        ):
+            self.mm.get_free_memory.return_value = free * 10**9
+            with (
+                self.subTest(draft=draft, free=free),
+                patch.object(preflight, "clip_info", return_value=minute),
+                patch.dict(sys.modules, {"av": av}),
+            ):
+                report = preflight.render_report(draft, "3 steps", "768p", "nvfp4")
+                line = f"Source frames   44.79 GB in system RAM   {free}.00 GB free"
+                self.assertEqual(line in report, expected)
+                self.assertEqual(
+                    [w for w in ("in parts", "single MP4") if w in report], [warning] * bool(warning)
+                )
+
     def test_crop_warning_and_invalid_settings(self):
         report = preflight.render_report(self.frames, "3 steps", "768p", "nvfp4", framing="center crop")
         self.assertIn("1344 x 768", report)
@@ -124,7 +161,8 @@ class Preflight(unittest.TestCase):
             get_active_trim_window=lambda: trim,
             get_active_crop_rect=lambda: crop,
         )
-        api = SimpleNamespace(InputImpl=SimpleNamespace(VideoFromFile=SimpleNamespace))
+        video = SimpleNamespace(VideoFromFile=SimpleNamespace, VideoFromList=str)
+        api = SimpleNamespace(InputImpl=video)
         with patch.dict(sys.modules, {"comfy_api.latest": api}):
             return preflight.render_report(draft, "up3", "2K", "nvfp4", **settings)
 

@@ -8,7 +8,16 @@ import torch
 
 from . import pipeline, weights
 from .progress import stage
-from .video import FPS, MAX_SINGLE, WINDOW, output_count, temporary_bytes, window_count
+from .video import (
+    FPS,
+    MAX_SINGLE,
+    WINDOW,
+    output_count,
+    part_count,
+    source_bytes,
+    temporary_bytes,
+    window_count,
+)
 
 
 def model_roots(keys):
@@ -169,6 +178,22 @@ def clip_info(draft, check_interrupted=None):
     return draft.get_dimensions(), draft.get_frame_count(), draft.get_frame_rate(), audio
 
 
+def _source_memory(draft, size):
+    """Report the RAM a video file needs once it's decoded. Other drafts are already in memory."""
+    import comfy.model_management as mm
+    from comfy_api.latest import InputImpl
+
+    if not isinstance(draft, (InputImpl.VideoFromFile, InputImpl.VideoFromList)):
+        return []
+    free = mm.get_free_memory(torch.device("cpu"))
+    lines = [f"Source frames   {size / 1e9:.2f} GB in system RAM   {free / 1e9:.2f} GB free"]
+    if part_count(draft, size, free) > 1:
+        lines.append("The refiner reads this clip in parts to save memory.")
+    elif size > free:
+        lines.append("Not enough system RAM. Save the clip as a single MP4 file first, or shorten it.")
+    return lines
+
+
 def render_report(
     draft,
     sampler,
@@ -204,6 +229,7 @@ def render_report(
         f"Estimated passes   {passes} x {length} internal frames   decoder {decoder}",
         f"Temporary frame buffer   {temp / 1e9:.2f} GB on disk (excludes saved files)",
     ]
+    lines[2:2] = _source_memory(draft, source_bytes(frames, source))
     if temp:
         directory = folder_paths.get_temp_directory()
         free = weights.disk_space(directory)[1]

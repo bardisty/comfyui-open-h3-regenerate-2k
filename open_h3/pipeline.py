@@ -455,7 +455,7 @@ def refine(
     upscaler = load_upscaler(paths["upscaler"]) if use_upscaler else None
     units = len(sigmas) * BLOCKS
 
-    def passes(length):
+    def passes(length, *, retry=False):
         starts = [0] if count <= length else window_starts(count)
         stage(
             f"{'Ref2VA IC' if ic else 'FL2VA'}   {out_w} x {out_h}   {count} frames at {FPS} fps   "
@@ -508,6 +508,8 @@ def refine(
                 prompt_frames.append(pixels if n_passes == 1 else pixels[::12].contiguous())
             del pixels
             bar.update((index + 1) * BLOCKS // 3)
+        if not direct and not retry:
+            source.frames = None  # A long clip can hold tens of GB that sampling needs.
 
         positives = []
         if ic:
@@ -591,7 +593,7 @@ def refine(
 
     if not direct and long_video == "auto" and length > WINDOW:
         try:
-            return passes(length)
+            return passes(length, retry=True)
         except Exception as exc:
             mm.raise_non_oom(exc)
             stage("Single pass ran out of memory. Retrying in overlapping windows.", level=logging.WARNING)

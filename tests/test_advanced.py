@@ -730,7 +730,20 @@ class Recovery(unittest.TestCase):
             stack.enter_context(patch.object(pipeline, "available_memory", return_value=32 << 30))
             sample = stack.enter_context(patch.object(pipeline, "sample"))
             window = torch.zeros(1, 24, 37, 2, 4)
-            sample.side_effect = [torch.OutOfMemoryError(), window, window]
+            attempts = iter([torch.OutOfMemoryError(), window, window])
+            read, drafts, held = pipeline.Draft.read, [], []
+
+            def keep_draft(*args):
+                drafts.append(read(*args))
+                return drafts[-1]
+
+            def sample_once(*_):
+                held.append(drafts[0].frames is not None)
+                if isinstance(result := next(attempts), Exception):
+                    raise result
+                return result
+
+            sample.side_effect = sample_once
             bars = []
 
             def new_bar(total):
@@ -740,9 +753,12 @@ class Recovery(unittest.TestCase):
             progress = pipeline.Progress()
             with (
                 patch.object(self.modules["comfy.utils"], "ProgressBar", new_bar),
+                patch.object(pipeline.Draft, "read", keep_draft),
                 self.assertLogs(level="WARNING"),
             ):
                 result = pipeline.refine(*inputs, progress=progress)
+            # Only an attempt that may be repeated keeps the source in memory while sampling.
+            self.assertEqual(held, [True, False, False])
             # The first attempt got further than the second one starts, so it needs a new bar.
             self.assertEqual([bar.total for bar in bars[1:]], [5 * pipeline.BLOCKS, 10 * pipeline.BLOCKS])
             self.assertEqual([len(c.args[0]) for c in self.vae.encode.call_args_list], [158, 124, 124])

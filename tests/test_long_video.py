@@ -7,12 +7,72 @@ from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import torch
 
 from open_h3 import decode, pipeline, video, weights
 from open_h3.video import WINDOW, Draft, frame_buffer, stitch, window_count, window_range, window_starts
+
+
+def comfyui(free=1 << 40, video=str):
+    """Stand in for what reading a video needs from ComfyUI."""
+    mm = Mock(get_free_memory=Mock(return_value=free))
+    api = SimpleNamespace(InputImpl=SimpleNamespace(VideoFromFile=video))
+    modules = {"comfy": SimpleNamespace(model_management=mm), "comfy.model_management": mm}
+    return patch.dict(sys.modules, {**modules, "comfy_api.latest": api})
+
+
+def container(name="matroska,webm"):
+    av = MagicMock()
+    opened = av.open.return_value.__enter__.return_value
+    opened.format.name = name
+    opened.streams.video = [SimpleNamespace(time_base=FakeFile.TICK)]
+    return patch.dict(sys.modules, {"av": av})
+
+
+class FakeFile:
+    """A 30 fps file with a gap and an uneven frame rate, cut by timestamp like ComfyUI's VideoFromFile."""
+
+    TICK = Fraction(1, 15360)
+    PTS = [i * 512 + (i % 3) * 7 + (20_000 if i > 150 else 0) for i in range(300)]
+    reads = []
+    lost = 0  # Frames that go missing after a seek.
+
+    def __init__(self, source="clip", *, start_time=0, duration=0, crop=None):
+        self.trim, self.crop = (start_time, duration), crop
+
+    def get_components(self):
+        start, duration = self.trim
+        first = int(start / self.TICK)
+        last = int((start + duration) / self.TICK) if duration else self.PTS[-1] + 1
+        shown = [i for i, pts in enumerate(self.PTS) if first <= pts < last]
+        if self.crop != (0, 0, 2, 2):
+            shown = shown[self.lost if first else 0 :]
+        size = (2, 2) if self.crop == (0, 0, 2, 2) else (36, 64)
+        self.reads.append((len(shown), size))
+        frames = torch.tensor(shown, dtype=torch.float32).view(-1, 1, 1, 1).expand(-1, *size, 3) / 300
+        audio = {"waveform": torch.ones(1, 1, 80_000), "sample_rate": 8000}
+        return SimpleNamespace(images=frames, audio=audio, frame_rate=Fraction(30))
+
+    def get_stream_source(self):
+        return "clip"
+
+    def get_active_trim_window(self):
+        return self.trim
+
+    def get_active_crop_rect(self):
+        return self.crop
+
+    def get_dimensions(self):
+        return 64, 36
+
+    def get_frame_count(self):
+        return 300
+
+    def get_duration(self):
+        start, duration = self.trim
+        return duration or float(self.PTS[-1] * self.TICK) - start
 
 
 class LongVideos(unittest.TestCase):
@@ -41,7 +101,8 @@ class LongVideos(unittest.TestCase):
             source.get_components.return_value = SimpleNamespace(
                 frame_rate=rate, images=frames, audio={"waveform": waveform, "sample_rate": 44100}
             )
-            draft = Draft.read(source, True)
+            with comfyui():
+                draft = Draft.read(source, True)
             source.get_components.assert_called_once()
             self.assertTrue(draft.portrait)
             count = round(n * 24 / rate)
@@ -54,6 +115,54 @@ class LongVideos(unittest.TestCase):
             torch.testing.assert_close(result, expected)
             expected_audio = waveform[..., : round(count * 44100 / 24)]
             torch.testing.assert_close(draft.audio["waveform"], expected_audio)
+
+    def test_part_count_depends_on_free_memory(self):
+        self.assertEqual(video.source_bytes(1800, (1920, 1080)), 44_789_760_000)
+        gb = 1 << 30
+        for size, free, parts in ((10, 20, 1), (10, 19, 3), (45, 28, 12), (10, 4, 10)):
+            with self.subTest(size=size, free=free), comfyui(video=FakeFile):
+                for name in ("mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"):
+                    with container(name):
+                        self.assertEqual(video.part_count(FakeFile(), size * gb, free * gb), parts)
+                with container("mpegts"):
+                    self.assertEqual(video.part_count(FakeFile(), size * gb, free * gb), 1)
+                    self.assertEqual(video.part_count(object(), size * gb, free * gb), 1)
+
+    def test_long_files_read_in_parts_match_a_full_read(self):
+        for trim in ((0, 0), (1.7, 0), (1.7, 6.1)):
+            source = FakeFile(start_time=trim[0], duration=trim[1])
+            with self.subTest(trim=trim), container():
+                with comfyui(video=FakeFile):
+                    full = Draft.read(source, True)
+                self.assertIsInstance(full.frames, torch.Tensor)
+                FakeFile.reads.clear()
+                size = video.source_bytes(len(full.frames), (64, 36))
+                with comfyui(free=size, video=FakeFile):
+                    parts = Draft.read(source, True)
+                    self.assertEqual(parts.count, full.count)
+                    self.assertEqual(parts.frames.shape, tuple(full.frames.shape))
+                    torch.testing.assert_close(parts.audio, full.audio)
+                    for start in window_starts(full.count):
+                        for target in ((64, 36), (32, 16)):
+                            expected = full.window(start, target, preserve=True)
+                            got = parts.window(start, target, preserve=True)
+                            self.assertTrue(torch.equal(got, expected))
+                    rows = torch.tensor([0, 90, len(full.frames) - 1])
+                    self.assertTrue(torch.equal(parts.frames[rows, ..., :3], full.frames[rows, ..., :3]))
+                probe, *loaded = FakeFile.reads
+                self.assertEqual(probe, (len(full.frames), (2, 2)))
+                self.assertLess(max(count for count, _ in loaded), len(full.frames) // 2)
+
+    def test_parts_that_lose_frames_are_rejected(self):
+        size = video.source_bytes(300, (64, 36))
+        with (
+            patch.object(FakeFile, "lost", 1),
+            container(),
+            comfyui(free=size, video=FakeFile),
+        ):
+            draft = Draft.read(FakeFile(), True)
+            with self.assertRaisesRegex(ValueError, "Can't read this long video in parts"):
+                draft.window(draft.count - WINDOW, (32, 16))
 
     def test_blend_only_in_middle_of_overlap(self):
         for count in (125, 192, 240, 244):
@@ -326,7 +435,8 @@ class LongVideos(unittest.TestCase):
         src = SimpleNamespace(
             get_components=lambda: SimpleNamespace(images=frames, audio=None, frame_rate=Fraction(12))
         )
-        draft = Draft.read(src, False)
+        with comfyui():
+            draft = Draft.read(src, False)
         got = draft.window(0, (8, 6), 20, preserve=True)
         expected = (
             torch.nn.functional.interpolate(

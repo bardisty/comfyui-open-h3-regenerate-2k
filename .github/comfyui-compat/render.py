@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
@@ -200,6 +201,66 @@ def check_vae_shortcuts(vae):
     torch.testing.assert_close(video.encode_video(vae, pixels, 40), vae.encode(pixels))
 
 
+def write_clip(path, rate, size, count, *, rotation=0, uneven=False, codec="libx264"):
+    import av
+    import numpy as np
+
+    with av.open(str(path), "w") as output:
+        stream = output.add_stream(codec, rate=rate)
+        (stream.width, stream.height), stream.pix_fmt = size, "yuv420p"
+        stream.options = {"g": "250", "bf": "3"}  # A long way between keyframes, with reordered frames.
+        track = output.add_stream("aac", rate=48000)
+        if rotation:
+            stream.set_display_rotation(rotation)
+        texture = np.random.default_rng(0).integers(0, 255, (size[1], size[0], 3), dtype=np.uint8)
+        stream.codec_context.time_base = Fraction(1, 90000)
+        step = 90000 / rate
+        for i in range(count):
+            frame = av.VideoFrame.from_ndarray(np.roll(texture, 3 * i, 1), format="rgb24")
+            frame.pts = round(i * step) + (i % 5) * 300 * uneven
+            frame.time_base = Fraction(1, 90000)
+            output.mux(stream.encode(frame))
+        output.mux(stream.encode())
+        wave = np.sin(np.arange(int(count / rate * 48000)) / 20).astype(np.float32)
+        sound = av.AudioFrame.from_ndarray(wave[None], format="fltp", layout="mono")
+        sound.rate = 48000
+        output.mux(track.encode(sound))
+        output.mux(track.encode())
+
+
+def check_long_files(root):
+    """A clip read in parts has to match ComfyUI's full read frame for frame."""
+    import comfy.model_management as mm
+    from comfy_api.latest import InputImpl
+
+    from open_h3 import video
+
+    ntsc = Fraction(30000, 1001)
+    for name, trim, clip in (
+        ("ntsc.mp4", (0, 0), {"rate": ntsc, "size": (320, 180), "count": 310}),
+        ("ntsc.mp4", (1.7, 6.3), None),
+        ("phone.mp4", (-7, 0), {"rate": Fraction(60), "size": (320, 180), "count": 500, "rotation": 90}),
+        ("uneven.mkv", (0.4, 0), {"rate": Fraction(24), "size": (322, 182), "count": 260, "uneven": True}),
+        ("stream.ts", (0, 0), {"rate": Fraction(25), "size": (320, 180), "count": 260}),
+    ):
+        path = root / name
+        if clip:
+            write_clip(path, **clip)
+        for crop in (None, (32, 16, 128, 96)):
+            source = InputImpl.VideoFromFile(str(path), start_time=trim[0], duration=trim[1], crop=crop)
+            full = video.Draft.read(source, True)
+            assert isinstance(full.frames, torch.Tensor)
+            with patch.object(mm, "get_free_memory", return_value=full.frames.numel() * 4):
+                parts = video.Draft.read(source, True)
+            # ComfyUI can't seek reliably in a transport stream, so the pack reads those in full.
+            assert isinstance(parts.frames, torch.Tensor if name == "stream.ts" else video.FileFrames), name
+            assert parts.frames.shape == full.frames.shape
+            assert parts.fps == full.fps and torch.equal(parts.audio["waveform"], full.audio["waveform"])
+            for start in video.window_starts(full.count):
+                expected = full.window(start, (96, 64))
+                assert torch.equal(parts.window(start, (96, 64)), expected), (name, trim, crop, start)
+
+
 @contextmanager
 def every_patch_is_called():
     """ComfyUI accepts a patch for a name that no longer exists, so check that it uses each one."""
@@ -299,6 +360,7 @@ def main():
         ):
             timed("LoRA layout", check_lora_layout, model, paths["standard"])
             timed("VAE shortcuts", check_vae_shortcuts, vae)
+            timed("Long files read in parts", check_long_files, root)
             settings = {"long_video": "windows", "motion_guidance": 0.5}
             passes = timed("FL2VA, windows, motion guidance", render, model, vae, "3 steps", **settings)
             assert passes == 2, passes
