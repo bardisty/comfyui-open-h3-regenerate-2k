@@ -25,6 +25,7 @@ from .video import (
     latent_length,
     output_count,
     pass_length,
+    shared_latents,
     temporary_bytes,
     window_starts,
 )
@@ -178,7 +179,8 @@ def upscale(latent, stages, upscaler):
     return latent
 
 
-def sample(patched, refinement, positive, initial, reference, seed):
+def sample(patched, refinement, positive, initial, reference, seed, known=None):
+    """Refine one window. known holds finished latents from the previous one to start with and continue from."""
     import comfy.model_management as mm
     import comfy.sample
     import comfy.samplers
@@ -232,6 +234,14 @@ def sample(patched, refinement, positive, initial, reference, seed):
         patched.add_object_patch("diffusion_model._cond_video_rows", reference_rows)
     zeros = torch.zeros_like(refinement.silence, device=initial.device)
     noise = NestedTensor((noise_like(initial), zeros))
+    mask = None
+    if known is not None:
+        shared = known.shape[2]
+        initial = torch.cat([known.to(initial), initial[:, :, shared:]], dim=2)
+        # H3 gives masked latent frames the time of finished video, as it does for a first frame.
+        mask = torch.ones_like(initial[:, :1])
+        mask[:, :, :shared] = 0
+        mask = NestedTensor((mask, torch.ones_like(zeros[:, :1])))
     latent = NestedTensor((initial.float(), zeros))
 
     output = comfy.sample.sample_custom(
@@ -243,6 +253,7 @@ def sample(patched, refinement, positive, initial, reference, seed):
         positive,
         [],
         latent,
+        noise_mask=mask,
         seed=seed,
     )
     video = output.unbind()[0]
@@ -578,7 +589,11 @@ def refine(
                 window_model = patched.clone()
                 window_model.set_model_sampler_post_cfg_function(MotionGuide(guide, motion_guidance))
             stage(prefix + f"Sampling with {sampler}")
-            samples = sample(window_model, refinement, positive, initial, reference if ic else None, seed)
+            # Windows sampled on their own invent different details, which shows when they're blended.
+            known = latents[-1][:, :, -shared_latents(*starts[index - 1 : index + 1]) :] if index else None
+            samples = sample(
+                window_model, refinement, positive, initial, reference if ic else None, seed, known
+            )
             latents.append(samples.cpu())
             del reference, initial, samples, window_model, guide, positive
             bar.update(sample_base + step_units)

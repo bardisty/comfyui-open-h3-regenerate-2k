@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ import torch
 from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
 
-from .video import FPS, MAX_SINGLE, WINDOW, aligned_frames, video_length, window_starts
+from .video import FPS, MAX_SINGLE, WINDOW, aligned_frames, video_length
 
 FORMAT = "open_h3_v1"
 
@@ -54,7 +55,10 @@ def layout(latent):
         or not isinstance(starts, list)
         or len(starts) != z.shape[0]
         or any(type(i) is not int for i in starts)
-        or (starts != [0] if z.shape[0] == 1 else length != WINDOW or starts != window_starts(count))
+        or starts[0] != 0
+        or not starts[-1] < count <= starts[-1] + length
+        or (len(starts) > 1 and length != WINDOW)
+        or not all(0 < after - before < WINDOW for before, after in pairwise(starts))
         or not isinstance(crop, list)
         or len(crop) != 2
         or any(

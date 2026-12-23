@@ -101,20 +101,25 @@ class FakeFile:
 class LongVideos(unittest.TestCase):
     def test_pass_layout(self):
         self.assertEqual(window_starts(124), [0])
-        self.assertEqual(window_starts(125), [0, 1])
-        self.assertEqual(window_starts(240), [0, 116])
-        self.assertEqual(window_starts(253), [0, 64, 129])
-        self.assertEqual(window_starts(360), [0, 118, 236])
+        self.assertEqual(window_starts(125), [0, 17])
+        self.assertEqual(window_starts(240), [0, 119])
+        self.assertEqual(window_starts(253), [0, 68, 136])
+        self.assertEqual(window_starts(360), [0, 119, 238])
         for count in range(125, 2000):
             starts = window_starts(count)
             self.assertEqual(len(starts), window_count(count))
             self.assertEqual(starts[0], 0)
-            self.assertEqual(starts[-1] + WINDOW, count)
-            self.assertTrue(all(0 < b - a <= 120 for a, b in pairwise(starts)))
+            self.assertIn(starts[-1] + WINDOW - count, range(17))
+            for start, following in pairwise(starts):
+                # Both windows have to split the frames they share into the same latent frames.
+                self.assertEqual((following - start) % 17, 0)
+                shared = video.shared_latents(start, following)
+                self.assertGreaterEqual(shared, 2)
+                self.assertEqual(video.video_length(shared), start + WINDOW - following)
 
     def test_pass_count_needs_no_list(self):
-        self.assertEqual([window_count(n) for n in (1, 124, 125, 244, 245)], [1, 1, 2, 2, 3])
-        self.assertEqual(window_count(124 + 120 * 10**12), 10**12 + 1)
+        self.assertEqual([window_count(n) for n in (1, 124, 125, 243, 244)], [1, 1, 2, 2, 3])
+        self.assertEqual(window_count(124 + 119 * 10**12), 10**12 + 1)
 
     def test_global_frame_clock_and_audio(self):
         for rate, n in [(Fraction(30), 316), (Fraction(30000, 1001), 1179), (Fraction(15), 160)]:
@@ -446,7 +451,7 @@ class LongVideos(unittest.TestCase):
                 # No API framing argument must preserve the input's 2:1 aspect ratio.
                 shape = (count, 60, 30, 3) if ic else (count, 30, 60, 3)
                 torch.testing.assert_close(images, source[:, :1, :1].expand(shape))
-            self.assertEqual(latent["open_h3_window_starts"], [0, 64, 129])
+            self.assertEqual(latent["open_h3_window_starts"], [0, 68, 136])
             self.assertEqual(latent["open_h3_frame_count"], len(images))
             self.assertEqual(latent["samples"].shape[:3], (3, 24, 37))
             self.assertEqual(pipeline.encode_prompt.call_count, 3 if ic else 1)

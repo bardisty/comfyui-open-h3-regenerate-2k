@@ -20,7 +20,8 @@ from .progress import stage
 FPS = 24
 WINDOW = 124
 MAX_SINGLE = 15 * FPS
-STRIDE = 120
+CHUNK = 17  # H3's VAE turns every 17 frames into 5 latent frames.
+STRIDE = 7 * CHUNK
 BLEND = 12
 MEMORY_LIMIT = 4 * 1024**3
 PART_BYTES = 4 * 1024**3
@@ -156,12 +157,20 @@ def window_count(count):
 
 
 def window_starts(count):
-    """Spread full windows evenly so the tail always has real context."""
+    """Spread windows evenly on the VAE's grid, so that they share latent frames where they overlap.
+
+    The last one can end up to 16 frames after the clip, which is padded like a short clip.
+    """
     if count <= WINDOW:
         return [0]
-    span = count - WINDOW
+    chunks = math.ceil((count - WINDOW) / CHUNK)
     gaps = window_count(count) - 1
-    return [round(i * span / gaps) for i in range(gaps + 1)]
+    return [round(i * chunks / gaps) * CHUNK for i in range(gaps + 1)]
+
+
+def shared_latents(start, next_start):
+    """Count the latent frames at the end of one window that are also the start of the next."""
+    return latent_length(WINDOW) - (next_start - start) // CHUNK * 5
 
 
 def source_bytes(count, size):
@@ -268,9 +277,8 @@ def split_times(video, length):
     largest = max(end - begin for begin, end in pairwise([0, *ends]))
     if wanted and not cuts:
         stage("This file can't be split cleanly. Reading all of it into memory.", level=logging.WARNING)
-    elif (
-        largest > 2.5 * length
-    ):  # There's room for a part twice as long, which is what one dropped cut makes.
+    # There's room for a part twice as long, which is what one dropped cut makes.
+    elif largest > 2.5 * length:
         stage("This file only splits into a few large parts, which take more memory.", level=logging.WARNING)
     # Halfway between two timestamps, rounding can't drop a frame or repeat it in the next part.
     return [start, *((cut + 0.5) * tick for cut in cuts), (last + 0.5) * tick if duration else None]
