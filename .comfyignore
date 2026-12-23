@@ -5,7 +5,9 @@
 *.local.*
 *.local/
 CHANGELOG.md
+CONTRIBUTING.md
 README.md
+SECURITY.md
 BENCHMARKS.md
 docs/REFERENCE.md
 docs/images/

@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  validate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -76,39 +76,56 @@ jobs:
           OMP_NUM_THREADS: "2"
 
   compatibility:
-    uses: ./.github/workflows/comfyui-compat.yml
+    uses: ./.github/workflows/comfyui-compat-tests.yml
+
+  # The one check main requires, so jobs can change here without changing the branch rule. It has to report even when a
+  # job above fails, because GitHub counts a skipped required check as passed.
+  checks:
+    needs: [validate, tests, compatibility]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          VALIDATE: ${{ needs.validate.result }}
+          TESTS: ${{ needs.tests.result }}
+          COMPATIBILITY: ${{ needs.compatibility.result }}
+        run: |
+          echo "validate: $VALIDATE, tests: $TESTS, compatibility: $COMPATIBILITY"
+          [ "$VALIDATE" = success ] && [ "$TESTS" = success ] && [ "$COMPATIBILITY" = success ]
 
   publish:
     name: Publish to the Comfy Registry
-    needs: [checks, tests, compatibility]
+    needs: [validate, tests, compatibility]
     if: >-
       github.repository == 'bardisty/comfyui-open-h3-regenerate-2k' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.checks.outputs.tag != ''
+      needs.validate.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Already published
-        if: needs.checks.outputs.publish == 'false'
+        if: needs.validate.outputs.publish == 'false'
         run: echo "This version is already on the registry."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.checks.outputs.publish == 'true'
+        if: needs.validate.outputs.publish == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: needs.checks.outputs.publish == 'true'
+        if: needs.validate.outputs.publish == 'true'
         with:
           python-version: "3.12"
       # Comfy-Org/publish-node-action installs the latest comfy-cli and its dependencies
       # unpinned. Anything installed here can read the registry token.
       - name: Install the locked publishing tools
-        if: needs.checks.outputs.publish == 'true'
+        if: needs.validate.outputs.publish == 'true'
         run: |
           python -m pip install --require-hashes --only-binary :all: -r .github/publish/requirements.txt
       - name: Publish the tested commit
-        if: needs.checks.outputs.publish == 'true'
+        if: needs.validate.outputs.publish == 'true'
         env:
-          COMFY_NODE_CHANGELOG: ${{ needs.checks.outputs.summary }}
+          COMFY_NODE_CHANGELOG: ${{ needs.validate.outputs.summary }}
           REGISTRY_ACCESS_TOKEN: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
         run: |
           comfy --skip-prompt --no-enable-telemetry env
@@ -116,8 +133,8 @@ jobs:
 
   release:
     name: Create the GitHub release
-    needs: [checks, publish]
-    if: needs.publish.result == 'success' && needs.checks.outputs.tag != ''
+    needs: [validate, publish]
+    if: needs.publish.result == 'success' && needs.validate.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -130,7 +147,7 @@ jobs:
       - name: Tag the same commit and attach its release notes
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.checks.outputs.tag }}
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "$TAG already exists."
