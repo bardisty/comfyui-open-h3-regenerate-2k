@@ -85,7 +85,7 @@ class Preflight(unittest.TestCase):
             patch.object(preflight, "window_starts", create=True, side_effect=AssertionError),
         ):
             report = preflight.render_report(None, "3 steps", "768p", "nvfp4")
-        self.assertIn("163841639 x 124 internal frames", report)
+        self.assertIn("165218459 x 124 internal frames", report)
         self.assertIn("Insufficient temporary space", report)
 
     def test_source_memory_is_reported_for_files(self):
@@ -124,7 +124,7 @@ class Preflight(unittest.TestCase):
     def test_minute_uses_windows_even_in_auto(self):
         clip = torch.zeros(1).expand(1440, 576, 1024, 3)
         report = preflight.render_report(clip, "3 steps", "2K", "nvfp4")
-        self.assertIn("12 x 124 internal frames", report)
+        self.assertIn("13 x 124 internal frames", report)
         self.assertIn("63.70 GB on disk", report)
         self.assertNotIn("Auto can change", report)
 

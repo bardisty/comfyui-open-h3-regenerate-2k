@@ -326,6 +326,7 @@ def render(model, vae, sampler, **settings):
     from comfy_api.latest import InputImpl, Types
 
     from open_h3 import pipeline
+    from open_h3.video import shared_latents
 
     waveform = torch.rand(1, 2, FRAMES * 2000)
     draft = InputImpl.VideoFromComponents(
@@ -344,7 +345,13 @@ def render(model, vae, sampler, **settings):
     assert torch.isfinite(frames).all() and 0 <= frames.min() < frames.max() <= 1
     result = video.get_components()
     assert result.frame_rate == 24 and torch.equal(result.audio["waveform"], waveform)
-    return len(latent["open_h3_window_starts"])
+    starts, windows = latent["open_h3_window_starts"], latent["samples"]
+    for index in range(1, len(starts)):
+        # ComfyUI has to leave the frames carried over from the previous window alone, and refine the rest.
+        shared = shared_latents(*starts[index - 1 : index + 1])
+        torch.testing.assert_close(windows[index, :, :shared], windows[index - 1, :, -shared:])
+        assert not torch.allclose(windows[index, :, shared:], windows[index - 1, :, shared:])
+    return len(starts)
 
 
 def main():

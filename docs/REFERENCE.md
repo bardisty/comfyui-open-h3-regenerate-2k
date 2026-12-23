@@ -67,7 +67,7 @@ Set **framing** to `preserve` to fit the whole picture inside the selected resol
 
 ## Longer videos
 
-Leave **Advanced → long_video** on `auto` for most clips. Keep the entire video connected to **draft**. The refiner joins the passes and keeps one continuous soundtrack.
+Leave **Advanced → long_video** on `auto` for most clips. Keep the entire video connected to **draft**. The refiner joins the passes and keeps one continuous soundtrack. Each pass starts with the finished end of the one before it, so new detail carries on across the join.
 
 | Mode | Behavior |
 | --- | --- |
@@ -75,7 +75,7 @@ Leave **Advanced → long_video** on `auto` for most clips. Keep the entire vide
 | `windows` | Processes overlapping 124-frame sections. A 10-second clip takes two passes and a 15-second clip takes three. |
 | `single pass` | Forces one attempt, up to 15 seconds. Passes longer than 124 frames are experimental. |
 
-If you see a jump near a cut, refine each shot separately. For a 10-second 16:9 clip processed in windows, allow about 6 GB of temporary space at 1080p or 10.6 GB at 2K.
+For a 10-second 16:9 clip processed in windows, allow about 6 GB of temporary space at 1080p or 10.6 GB at 2K.
 
 ### Preflight
 
@@ -160,7 +160,7 @@ The refiners check the prompt, settings, clip length and installed adapters **be
 
 **Motion guidance** compares frame-to-frame changes across the whole scene during denoising. When upscaling video, it encodes the draft again at the target size. With a native H3 latent it uses the enlarged latent directly. Changing guidance requires another sampling run.
 
-**Timing and framing** depend on the input. The refiner converts video to 24 fps using the reported average frame rate and treats image batches as 24 fps. H3 pads each pass to `17k + 5` frames and works on a 32-pixel grid. The decoder removes padding, blends up to 12 frames per overlap and restores even output dimensions. The 4K upscaler runs through a 2K intermediate.
+**Timing and framing** depend on the input. The refiner converts video to 24 fps using the reported average frame rate and treats image batches as 24 fps. H3 pads each pass to `17k + 5` frames and works on a 32-pixel grid. The decoder removes padding, blends up to 12 frames per overlap and restores even output dimensions. Passes start a multiple of 17 frames apart, the length of a block in H3's VAE, so neighbors share 2 to 32 latent frames. The second one samples with those marked as finished. The 4K upscaler runs through a 2K intermediate.
 
 **Memory use** grows with the number of frames in a pass. In `auto` mode, if sampling runs out of GPU memory on a pass longer than 124 frames, the refiner retries in windows. A decoded source takes 12 bytes per pixel, so a minute of 1080p at 30 fps would need 45 GB of system RAM. Once an MP4, MOV, MKV or WebM file would take more than half of the free RAM, the refiner reads it in parts of up to 4 GB instead. It first checks where the file can be split cleanly, which adds a few passes of decoding. Files with no clean place to split, other formats, clips joined with **Concatenate Video** and frame batches still have to fit. The refiner releases the source before sampling. It only keeps a fully read clip while an `auto` single pass might need to retry in windows. Multi-pass RGB outputs of 4 GiB or more use a memory-mapped file in ComfyUI's temporary directory until the cache releases them. The combined refiners claim that space before sampling, so a full disk stops the render early.
 

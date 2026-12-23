@@ -216,7 +216,10 @@ class Recovery(unittest.TestCase):
                 checkpoints.load(name)
         for key, value in [
             ("open_h3_frame_count", 1000000000),
-            ("open_h3_window_starts", [0, 90]),
+            ("open_h3_window_starts", [0, 84]),  # Ends one frame early.
+            ("open_h3_window_starts", [0, 124]),  # No overlap.
+            ("open_h3_window_starts", [1, 90]),
+            ("open_h3_window_starts", [90, 0]),
             ("open_h3_crop", [0, -2]),
             ("samples", torch.empty(2, 24, 34, 4, 2)),
         ]:
@@ -300,6 +303,16 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(name in str(raised.exception), kind is not Cancel)
                 torch.testing.assert_close(checkpoints.load(name), self.latent)
                 checkpoints.directory().joinpath(name).unlink()
+
+    def test_checkpoints_from_earlier_releases_still_load(self):
+        # v0.1.2 spread its windows to end exactly with the clip, off the VAE's grid.
+        for count, starts in ((209, [0, 85]), (253, [0, 64, 129]), (360, [0, 118, 236])):
+            samples = torch.zeros(len(starts), 24, 37, 4, 2)
+            latent = {**self.latent, "samples": samples, "open_h3_frame_count": count}
+            path = checkpoints.save({**latent, "open_h3_window_starts": starts})
+            loaded = checkpoints.load(path.name)
+            self.assertEqual(loaded["open_h3_window_starts"], starts)
+            self.assertEqual(len(decode.decode(loaded, self.vae)[1]), count)
 
     def test_checkpoint_names_and_latest(self):
         self.assertIsNone(checkpoints.latest())
@@ -713,7 +726,7 @@ class Recovery(unittest.TestCase):
             draft = torch.zeros(150, 64, 32, 3)
             _, _, latent = pipeline.run(draft, *self.args[1:], decoder="auto")
         prepare.assert_called_once_with("auto", False, path=None)
-        self.assertEqual(latent["open_h3_window_starts"], [0, 26])
+        self.assertEqual(latent["open_h3_window_starts"], [0, 34])
         self.assertEqual(pipeline.sample.call_count, 2)
 
     def test_insufficient_temporary_space_stops_before_downloads_or_sampling(self):
@@ -800,7 +813,7 @@ class Recovery(unittest.TestCase):
             # The first attempt got further than the second one starts, so it needs a new bar.
             self.assertEqual([bar.total for bar in bars[1:]], [5 * pipeline.BLOCKS, 10 * pipeline.BLOCKS])
             self.assertEqual([len(c.args[0]) for c in self.vae.encode.call_args_list], [158, 124, 124])
-            self.assertEqual(result["open_h3_window_starts"], [0, 26])
+            self.assertEqual(result["open_h3_window_starts"], [0, 34])
             sample.side_effect = torch.OutOfMemoryError()
             with self.assertRaises(torch.OutOfMemoryError):
                 pipeline.refine(*inputs, long_video="single pass")
@@ -839,14 +852,14 @@ class Recovery(unittest.TestCase):
             sample.reset_mock()
             result = pipeline.refine(*inputs, long_video="windows", motion_guidance=0.7)
             self.assertEqual(self.vae.encode.call_count, 6)
-            self.assertEqual(result["open_h3_window_starts"], [0, 8])
+            self.assertEqual(result["open_h3_window_starts"], [0, 17])
             self.assertEqual(patched.clone.call_count, 2)
             for i, call in enumerate(sample.call_args_list):
                 hook = call.args[0].set_model_sampler_post_cfg_function
                 hook.assert_called_once()
                 ref = hook.call_args.args[0].guide
                 self.assertEqual(ref.shape, z.shape)
-                self.assertEqual(ref.flatten()[0], frames[i * 8, 0, 0, 0])
+                self.assertEqual(ref.flatten()[0], frames[i * 17, 0, 0, 0])
                 torch.testing.assert_close(call.args[3], torch.lerp(z, ref, 0.7))
             patched.set_model_sampler_post_cfg_function.assert_not_called()
             with self.assertRaisesRegex(ValueError, "guidance"):
