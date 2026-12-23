@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import io
+import ssl
 import sys
 import tempfile
 import unittest
@@ -91,12 +92,16 @@ class Weights(unittest.TestCase):
         with patch.object(weights, "RETRY_DELAYS", (0, 0)):
             weights.resolve(["test"], self.roots, True, notify=messages.append)
             self.assertEqual(self.path.read_bytes(), b"abc123")
-            self.assertEqual([m.split("Retry ")[1][:3] for m in messages[1:]], ["1/2", "2/2", "1/2", "2/2"])
+            # Every attempt puts the download text back on the node.
+            self.assertTrue(all(m.startswith("Downloading 1/1") for m in messages[::2]))
+            retries = [m.split("Retry ")[1][:3] for m in messages[1::2]]
+            self.assertEqual(retries, ["1/2", "2/2", "1/2", "2/2"])
             self.path.unlink()
             for error, calls in (
                 (lost, 3),
                 (HTTPError("", 503, "busy", {}, None), 3),
                 (HTTPError("", 404, "gone", {}, None), 1),
+                (URLError(ssl.SSLCertVerificationError("clock")), 1),
                 (PermissionError("denied"), 1),
             ):
                 network.reset_mock()
@@ -104,6 +109,73 @@ class Weights(unittest.TestCase):
                 with self.subTest(error=error), self.assertRaises(type(error)):
                     weights.resolve(["test"], self.roots, True, notify=messages.append)
                 self.assertEqual(network.call_count, calls)
+
+    @patch.object(weights, "urlopen")
+    def test_partial_file_is_hashed_before_connecting(self, network):
+        # Servers drop a response that isn't read while a slow disk hashes gigabytes.
+        events = []
+        real = weights._hash_file
+
+        def respond(request, timeout):
+            events.append("connect")
+            resumed = "Range" in request.headers and not restart
+            body = io.BytesIO(b"123" if resumed else b"abc123")
+            body.status = 206 if resumed else 200
+            body.headers = {"Content-Range": "bytes 3-5/6"}
+            return body
+
+        network.side_effect = respond
+        self.path.parent.mkdir()
+        for restart in (False, True):
+            events.clear()
+            self.path.with_suffix(".safetensors.part").write_bytes(b"abc")
+            with (
+                self.subTest(restart=restart),
+                patch.object(weights, "_hash_file", lambda *args: (events.append("hash"), real(*args))),
+            ):
+                weights.resolve(["test"], self.roots, True)
+                self.assertEqual(events, ["hash", "connect"])
+                self.assertEqual(self.path.read_bytes(), b"abc123")
+            self.path.unlink()
+
+    @patch.object(weights, "urlopen")
+    def test_retries_hash_an_existing_partial_file_once(self, network):
+        def drop_after_one_byte(request, timeout):
+            start = int(request.headers["Range"][6:-1])
+            body = io.BytesIO(b"abc123"[start : start + 1])
+            body.status = 206
+            body.headers = {"Content-Range": f"bytes {start}-5/6"}
+            return body
+
+        calls = []
+
+        def respond(request, timeout):
+            calls.append(request.headers["Range"])
+            if len(calls) == 1:
+                raise URLError("offline")
+            return drop_after_one_byte(request, timeout)
+
+        network.side_effect = respond
+        self.path.parent.mkdir()
+        self.path.with_suffix(".safetensors.part").write_bytes(b"abc")
+        with (
+            patch.object(weights, "RETRY_DELAYS", (0, 0)),
+            patch.object(weights, "_hash_file", wraps=weights._hash_file) as read,
+        ):
+            weights.resolve(["test"], self.roots, True)
+        self.assertEqual(calls, ["bytes=3-", "bytes=3-", "bytes=4-", "bytes=5-"])
+        read.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), b"abc123")
+
+    def test_cut_off_curve_table_is_retried(self):
+        with (
+            patch.object(weights, "urlopen") as network,
+            patch.object(weights, "RETRY_DELAYS", (0, 0)),
+            self.assertRaises(weights.IncompleteDownload),
+        ):
+            network.return_value.__enter__.return_value = SimpleNamespace(status=206, read=lambda _: b"ab")
+            weights.resolve(["curve"], self.roots, True)
+        self.assertEqual(network.call_count, 3)
 
     @patch.object(weights, "urlopen", side_effect=URLError("offline"))
     def test_cancel_during_a_retry_pause(self, network):

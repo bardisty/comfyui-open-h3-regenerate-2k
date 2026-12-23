@@ -29,7 +29,7 @@ python open_h3/weights.py standard --include-base --models "/path/to/ComfyUI/mod
 ```
 
 - `--check` checks filenames, sizes and disk space offline. Exit code `1` means files are missing, invalid or there isn't enough disk space.
-- Omit `--check` to download missing files. The installer retries dropped connections for about two minutes, resumes partial transfers when the server supports it and checks each new download's size and SHA-256. If an existing file has the wrong size, move it aside and retry.
+- Omit `--check` to download missing files. The installer retries dropped connections for a few minutes, resumes partial transfers when the server supports it and checks each new download's size and SHA-256. If an existing file has the wrong size, move it aside and retry.
 - `--verify` checks the SHA-256 of installed files offline. Alternate weights without a pinned hash are marked unverified. You can also choose **verify** in the [download workflow](../example_workflows/Download%20Open%20H3%20Models.json).
 
 Use `ic` for Ref2VA or `both` for both refiners. Add `--encoder int8` to use the larger text encoder. Omit `--include-base` if you installed the three base files manually. For the optional decoder, run `python open_h3/weights.py fast_vae --models "/path/to/ComfyUI/models"`.
@@ -162,7 +162,7 @@ The refiners check the prompt, settings, clip length and installed adapters **be
 
 **Timing and framing** depend on the input. The refiner converts video to 24 fps using the reported average frame rate and treats image batches as 24 fps. H3 pads each pass to `17k + 5` frames and works on a 32-pixel grid. The decoder removes padding, blends up to 12 frames per overlap and restores even output dimensions. The 4K upscaler runs through a 2K intermediate.
 
-**Memory use** grows with the number of frames in a pass. In `auto` mode, if sampling runs out of GPU memory on a pass longer than 124 frames, the refiner retries in windows. A decoded source takes 12 bytes per pixel, so a minute of 1080p at 30 fps would need 45 GB of system RAM. Once an MP4, MOV, MKV or WebM file would take more than half of the free RAM, the refiner reads it in parts of up to 4 GB instead. Other formats, joined clips and frame batches still have to fit. The refiner releases the source before sampling, except while an `auto` single pass might need to retry in windows. Multi-pass RGB outputs of 4 GiB or more use a memory-mapped file in ComfyUI's temporary directory until the cache releases them.
+**Memory use** grows with the number of frames in a pass. In `auto` mode, if sampling runs out of GPU memory on a pass longer than 124 frames, the refiner retries in windows. A decoded source takes 12 bytes per pixel, so a minute of 1080p at 30 fps would need 45 GB of system RAM. Once an MP4, MOV, MKV or WebM file would take more than half of the free RAM, the refiner reads it in parts of up to 4 GB instead. It first checks where the file can be split cleanly, which adds a few passes of decoding. Files with no clean place to split, other formats, joined clips and frame batches still have to fit. The refiner releases the source before sampling. It only keeps a fully read clip while an `auto` single pass might need to retry in windows. Multi-pass RGB outputs of 4 GiB or more use a memory-mapped file in ComfyUI's temporary directory until the cache releases them.
 
 ## Development
 

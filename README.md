@@ -111,7 +111,7 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 1. Open [Standard](example_workflows/Open%20H3%20Regenerate%202K.json) or [IC](example_workflows/Open%20H3%20Regenerate%202K%20IC.json) to match the model you installed. Both work without MiniMax H3 Pro.
 2. Choose a short clip in **Load Video**, or upload the [five-second hummingbird draft](docs/examples/hummingbird.mp4). **Load Open H3 Models** finds the example filenames in subfolders. If you have both encoders, it defaults to NVFP4. Use **text_encoder** to switch.
 3. Describe the subject and movement, for example “A hummingbird slowly lifts its bill. Sunlight catches its green and orange feathers.” You can also paste the original prompt or leave it blank for IC.
-4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/` with the resolution and strength in the filename.
+4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/` with the main settings in the filename.
 5. Check the motion and fine detail. Keep the seed fixed and try `1080p` or `2K` when you're happy with the result.
 
 <p align="center">

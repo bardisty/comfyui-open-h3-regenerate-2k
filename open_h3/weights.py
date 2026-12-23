@@ -25,6 +25,7 @@ FL_HASH = "ac8727cdec52137c73878d004de5bd2a0e19227e8311e29ab3b68f328310e34e"
 
 # Seconds to wait before each attempt after a dropped connection. New bytes start the list over.
 RETRY_DELAYS = (2, 5, 15, 30, 60)
+TIMEOUT = 30
 
 
 class ChecksumMismatch(ValueError):
@@ -169,12 +170,12 @@ def read_curve():
             "https://huggingface.co/" + REF,
             headers={"Range": f"bytes={start}-{start + count - 1}", "Accept-Encoding": "identity"},
         )
-        with urlopen(req, timeout=90) as response:
+        with urlopen(req, timeout=TIMEOUT) as response:
             if response.status != 206:
                 raise RuntimeError("Hugging Face did not accept a byte range for the LMS Sharp table.")
             data = response.read(count)
             if len(data) != count:
-                raise RuntimeError("Incomplete LMS Sharp table download.")
+                raise IncompleteDownload("Incomplete LMS Sharp table download. Retry to resume.")
             return data
 
     length = int.from_bytes(read(0, 8), "little")
@@ -239,7 +240,15 @@ def space_errors(missing, reserve=None):
     ]
 
 
-def download(key, path, progress=None):
+class PartialHash:
+    """SHA-256 of the first size bytes of a download, kept so that a retry doesn't read them all again."""
+
+    def __init__(self):
+        self.size = 0
+        self.digest = hashlib.sha256()
+
+
+def download(key, path, progress=None, partial=None):
     asset = ASSETS[key]
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(path.suffix + ".part")
@@ -254,16 +263,25 @@ def download(key, path, progress=None):
     else:
         offset = part.stat().st_size if part.exists() else 0
         headers = {"Range": f"bytes={offset}-"} if 0 < offset < asset.size else {}
-        with urlopen(Request(asset.url, headers=headers), timeout=120) as response:
+        partial = partial or PartialHash()
+        if headers and partial.size != offset:
+            # Before connecting. This can take minutes on a slow disk, and servers drop an unread response.
+            partial.digest = hashlib.sha256()
+            _hash_file(part, partial.digest, progress, asset.size)
+            partial.size = offset
+        with urlopen(Request(asset.url, headers=headers), timeout=TIMEOUT) as response:
             resume = response.status == 206 and offset > 0
             if resume:
                 if not response.headers.get("Content-Range", "").startswith(f"bytes {offset}-"):
                     raise RuntimeError(f"Cannot resume {asset.name} at byte {offset}.")
-                _hash_file(part, digest, progress, asset.size)
+            else:
+                partial.size, partial.digest = 0, hashlib.sha256()
+            digest = partial.digest
             with part.open("ab" if resume else "wb") as out:
-                while chunk := response.read(4 << 20):
+                while chunk := response.read(1 << 20):
                     digest.update(chunk)
                     out.write(chunk)
+                    partial.size = out.tell()
                     if out.tell() > asset.size:
                         break
                     if progress:
@@ -382,18 +400,23 @@ def _connection_lost(exc):
     """True for faults that can clear on their own, unlike disk, permission and checksum errors."""
     if isinstance(exc, HTTPError):
         return exc.code in (408, 429) or exc.code >= 500
+    if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+        return False
     return isinstance(
         exc, (URLError, HTTPException, ConnectionError, TimeoutError, ssl.SSLError, IncompleteDownload)
     )
 
 
-def _download_with_retries(key, path, progress=None, notify=None):
+def _download_with_retries(key, path, label, progress=None, notify=None):
     size = ASSETS[key].size
+    partial = PartialHash()
     attempt = 0
     while True:
+        if notify:
+            notify(label)  # Replaces the retry message once the download resumes.
         left = remaining(key, path)
         try:
-            return download(key, path, progress)
+            return download(key, path, progress, partial)
         except (OSError, HTTPException) as exc:
             if remaining(key, path) < left:
                 attempt = 0
@@ -426,9 +449,8 @@ def install(missing, progress=None, notify=None, *, reserve=None):
     sizes = [ASSETS[key].size for key in missing]
     reports = _shared_progress(progress, sizes)
     for i, ((key, path), size, report) in enumerate(zip(missing.items(), sizes, reports, strict=True), 1):
-        if notify:
-            notify(f"Downloading {i}/{len(missing)}   {path.name}   {format_size(size)}")
-        _download_with_retries(key, path, report, notify)
+        label = f"Downloading {i}/{len(missing)}   {path.name}   {format_size(size)}"
+        _download_with_retries(key, path, label, report, notify)
 
 
 def file_status(key, path, *, verify=False, notify=None, progress=None):

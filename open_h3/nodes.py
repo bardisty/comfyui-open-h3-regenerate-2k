@@ -596,11 +596,12 @@ class OpenH3RefineLatent(io.ComfyNode):
 
     @classmethod
     def execute(cls, save_checkpoint, vae=None, **kwargs):
-        latent = pipeline.refine(vae=vae, **kwargs)
-        if save_checkpoint:
-            stage("Saving recovery checkpoint")
-        name = checkpoints.save(latent).name if save_checkpoint else ""
-        return io.NodeOutput(latent, name)
+        with ready("Latent ready"):
+            latent = pipeline.refine(vae=vae, **kwargs)
+            if save_checkpoint:
+                stage("Saving recovery checkpoint")
+            name = checkpoints.save(latent).name if save_checkpoint else ""
+            return io.NodeOutput(latent, name)
 
 
 class OpenH3Decode(io.ComfyNode):
@@ -676,7 +677,7 @@ class OpenH3LoadCheckpoint(io.ComfyNode):
             checkpoint = checkpoints.latest()
             if checkpoint is None:
                 raise FileNotFoundError(f"No checkpoints found in {checkpoints.directory()}.")
-        stage(f"Loading {checkpoint}")
+            stage(f"Loading {checkpoint}")
         return io.NodeOutput(checkpoints.load(checkpoint))
 
 
