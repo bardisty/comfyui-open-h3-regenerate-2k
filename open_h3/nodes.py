@@ -668,15 +668,19 @@ class OpenH3LoadCheckpoint(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, checkpoint):
-        # The newest file can change between identical runs.
-        return checkpoints.latest() if checkpoint == LATEST_CHECKPOINT else checkpoint
+        if checkpoint != LATEST_CHECKPOINT:
+            return checkpoint
+        # The newest file can change between identical runs, even under the same name.
+        path = checkpoints.latest()
+        return f"{path.name} {path.stat().st_mtime_ns}" if path else None
 
     @classmethod
     def execute(cls, checkpoint):
         if checkpoint == LATEST_CHECKPOINT:
-            checkpoint = checkpoints.latest()
-            if checkpoint is None:
+            path = checkpoints.latest()
+            if path is None:
                 raise FileNotFoundError(f"No checkpoints found in {checkpoints.directory()}.")
+            checkpoint = path.name
             stage(f"Loading {checkpoint}")
         return io.NodeOutput(checkpoints.load(checkpoint))
 

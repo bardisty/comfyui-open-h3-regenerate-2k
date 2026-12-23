@@ -200,8 +200,12 @@ class LongVideos(unittest.TestCase):
             with container(), thumbnails(damaged):
                 return [int(t / FakeFile.TICK) for t in video.split_times(FakeFile(), 60)[1:-1]]
 
-        self.assertEqual(edges(()), cuts)
-        self.assertEqual(edges(cuts[1:2]), [cuts[0], *cuts[2:]])
+        with self.assertNoLogs(level="WARNING"):
+            self.assertEqual(edges(()), cuts)
+            self.assertEqual(edges(cuts[1:2]), [cuts[0], *cuts[2:]])
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertEqual(edges(cuts[1:3]), [cuts[0], cuts[3]])
+        self.assertIn("few large parts", logs.output[0])
         every = FakeFile.PTS[1:]
         with (
             container(),

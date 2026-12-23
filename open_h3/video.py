@@ -9,6 +9,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cache
+from itertools import pairwise
 
 import torch
 import torch.nn.functional as F
@@ -261,8 +262,14 @@ def split_times(video, length):
         start for start, end in zip(cuts, [*cuts, last][1:], strict=True) if not clean(start, end)
     }:
         cuts = [cut for cut in cuts if cut not in dirty]
+    ends = [bisect_left(shown, cut) for cut in [*cuts, math.inf]]
+    largest = max(end - begin for begin, end in pairwise([0, *ends]))
     if wanted and not cuts:
         stage("This file can't be split cleanly. Reading all of it into memory.", level=logging.WARNING)
+    elif (
+        largest > 2.5 * length
+    ):  # There's room for a part twice as long, which is what one dropped cut makes.
+        stage("This file only splits into a few large parts, which take more memory.", level=logging.WARNING)
     # Halfway between two timestamps, rounding can't drop a frame or repeat it in the next part.
     return [start, *((cut + 0.5) * tick for cut in cuts), (last + 0.5) * tick if duration else None]
 
@@ -330,6 +337,7 @@ def read_video(source):
             stage("Checking where this long clip can be split")
             edges = split_times(source, math.ceil(count / parts))
             if len(edges) > 2:
+                stage("Counting frames and reading the soundtrack")
                 # ComfyUI crops each frame before storing it. A 2 x 2 corner, its smallest crop, keeps
                 # the exact frame count, rate and audio.
                 probe = source.as_cropped(0, 0, 2, 2).get_components()

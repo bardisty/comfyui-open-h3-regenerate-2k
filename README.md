@@ -194,7 +194,7 @@ Still stuck? [Report a bug](https://github.com/bardisty/comfyui-open-h3-regenera
 
 **Why is a one-second test slow?** The refiner pads short clips to 124 frames internally and removes the padding before export.
 
-**Can I render a full minute?** Yes. Leave [long_video](docs/REFERENCE.md#longer-videos) on `auto` and split shots at cuts if needed. At 2K, a minute of 16:9 video needs about 64 GB of temporary disk space for the joined frames alone. If the decoded source would take more than half of your free system RAM, the refiner reads MP4, MOV, MKV and WebM files in parts.
+**Can I render a full minute?** Yes. Leave [long_video](docs/REFERENCE.md#longer-videos) on `auto` and split shots at cuts if needed. At 2K, a minute of 16:9 video needs about 64 GB of temporary disk space for the joined frames alone. If the decoded source would take more than half of your free system RAM, the refiner tries to read MP4, MOV, MKV and WebM files in parts.
 
 [Technical reference](docs/REFERENCE.md#technical-reference) | [Development and tests](docs/REFERENCE.md#development)
 

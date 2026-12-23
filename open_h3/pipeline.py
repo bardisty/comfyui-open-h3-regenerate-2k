@@ -650,12 +650,10 @@ def run(
         stage("Saving recovery checkpoint")
         try:
             path = checkpoints.save(latent)
-        except OSError:
+        except OSError as exc:
             if checkpoint == "keep":
                 raise
-            logging.warning(
-                "Open H3 could not write a recovery checkpoint. Continuing to decode.", exc_info=True
-            )
+            stage(f"No recovery checkpoint was saved ({exc}).", level=logging.WARNING)
 
     def report(done):
         progress.update(progress.total - round((len(latent["samples"]) - done) * BLOCKS))

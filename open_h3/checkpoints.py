@@ -28,7 +28,7 @@ def filenames():
 def latest():
     """Go by modification time. A renamed file no longer sorts by date."""
     files = [p for p in directory().glob("*.safetensors") if p.is_file()]
-    return max(files, key=lambda p: p.stat().st_mtime_ns).name if files else None
+    return max(files, key=lambda p: p.stat().st_mtime_ns, default=None)
 
 
 def layout(latent):
