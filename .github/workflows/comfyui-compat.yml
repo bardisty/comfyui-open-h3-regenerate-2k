@@ -1,7 +1,8 @@
 name: ComfyUI compatibility
 
+# Checks once a day whether a new ComfyUI or frontend release broke this node pack, and keeps an issue open while it is
+# broken. Run it by hand from the Actions tab to pin versions. CI runs the same tests on pull requests.
 on:
-  workflow_call:
   schedule:
     - cron: "41 13 * * *"
   workflow_dispatch:
@@ -16,120 +17,38 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: comfyui-compat
+  cancel-in-progress: false
+
 jobs:
-  versions:
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.resolve.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Resolve the supported ComfyUI and frontend versions
-        id: resolve
-        env:
-          COMFYUI: ${{ inputs.comfyui }}
-          FRONTEND: ${{ inputs.frontend }}
-          # Hear about upcoming ComfyUI changes before they reach a release.
-          INCLUDE_MASTER: ${{ github.event_name == 'schedule' }}
-        run: python3 .github/comfyui-compat/resolve_versions.py
+  compatibility:
+    uses: ./.github/workflows/comfyui-compat-tests.yml
+    with:
+      comfyui: ${{ inputs.comfyui }}
+      frontend: ${{ inputs.frontend }}
 
-  test:
-    needs: versions
-    name: ComfyUI ${{ matrix.version }} with frontend ${{ matrix.frontend }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.versions.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: pack
-          persist-credentials: false
-
-      - name: Identify this combination of code and dependencies
-        env:
-          CODE: ${{ hashFiles('pack/__init__.py', 'pack/open_h3/**', 'pack/example_workflows/**', 'pack/docs/examples/**', 'pack/pyproject.toml', 'pack/.comfyignore', 'pack/.github/**') }}
-        run: echo "PASS_KEY=compat-${{ matrix.sha }}-${{ matrix.frontend }}-$CODE" >> "$GITHUB_ENV"
-
-      - name: Skip unchanged combinations on the daily run
-        id: seen
-        if: github.event_name == 'schedule'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .compat-pass
-          key: ${{ env.PASS_KEY }}
-          lookup-only: true
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.seen.outputs.cache-hit != 'true'
-        with:
-          repository: Comfy-Org/ComfyUI
-          ref: ${{ matrix.sha }}
-          path: ComfyUI
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: steps.seen.outputs.cache-hit != 'true'
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            ComfyUI/requirements.txt
-            pack/pyproject.toml
-      - name: Install ComfyUI and the files that ship in the registry package
-        if: steps.seen.outputs.cache-hit != 'true'
-        working-directory: pack
-        env:
-          FRONTEND: ${{ matrix.frontend }}
-        run: |
-          python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -r ../ComfyUI/requirements.txt
-          python -m pip install "comfyui-frontend-package==$FRONTEND" playwright pathspec
-          python -m playwright install --with-deps chromium
-          python .github/scripts/check_package.py --install ../ComfyUI/custom_nodes
-      - name: Render with tiny random models through ComfyUI's own H3 code
-        if: steps.seen.outputs.cache-hit != 'true'
-        run: >-
-          python pack/.github/comfyui-compat/render.py --comfyui ComfyUI
-          --pack ComfyUI/custom_nodes/open-h3-regenerate-2k
-      - name: Test registration, setup, both refiners' Preflight reports and example workflows
-        if: steps.seen.outputs.cache-hit != 'true'
-        run: |
-          python ComfyUI/main.py --cpu --disable-auto-launch --listen 127.0.0.1 --port 8188 > server.log 2>&1 &
-          server=$!
-          trap 'kill "$server" || true' EXIT
-          python pack/.github/comfyui-compat/check.py --models-dir ComfyUI/models
-      - name: Keep the server log and canvas on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: compatibility-${{ matrix.version }}-${{ matrix.frontend }}
-          path: |
-            server.log
-            canvas.png
-          if-no-files-found: ignore
-      - name: Remember passing versions for the daily check
-        if: github.event_name == 'schedule' && steps.seen.outputs.cache-hit != 'true'
-        run: mkdir .compat-pass && echo "$PASS_KEY" > .compat-pass/key
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'schedule' && steps.seen.outputs.cache-hit != 'true'
-        with:
-          path: .compat-pass
-          key: ${{ env.PASS_KEY }}
-
-  # The test names change with each ComfyUI release. The branch rule requires this one instead.
-  result:
-    name: result
-    needs: [versions, test]
-    if: always()
+  # One open issue while it fails, closed again once it passes. GitHub emails you about both.
+  report:
+    needs: compatibility
+    if: always() && (needs.compatibility.result == 'success' || needs.compatibility.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      issues: write
     steps:
-      - name: Require every version to pass
-        env:
-          VERSIONS: ${{ needs.versions.result }}
-          TESTS: ${{ needs.test.result }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.compatibility.result }}
+          SUMMARY: ${{ needs.compatibility.outputs.summary || 'the version lookup' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          echo "versions: $VERSIONS, tests: $TESTS"
-          [ "$VERSIONS" = success ] && [ "$TESTS" = success ]
+          TITLE="ComfyUI compatibility check is failing"
+          OPEN=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = "failure" ]; then
+            BODY=$(printf 'The compatibility check failed for: %s\n\nRun with the details and logs: %s' "$SUMMARY" "$RUN_URL")
+            if [ -n "$OPEN" ]; then gh issue comment "$OPEN" --body "$BODY"; else gh issue create --title "$TITLE" --body "$BODY"; fi
+          elif [ "$RESULT" = "success" ] && [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --comment "Passing again: $SUMMARY ($RUN_URL)"
+          fi

@@ -75,3 +75,7 @@ if __name__ == "__main__":
     if output := os.getenv("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as stream:
             print("matrix=" + json.dumps(matrix), file=stream)
+            lanes = [
+                f"ComfyUI {lane['version']} with frontend {lane['frontend']}" for lane in matrix["include"]
+            ]
+            print("summary=" + ", ".join(lanes), file=stream)
