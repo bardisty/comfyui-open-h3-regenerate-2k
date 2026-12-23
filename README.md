@@ -111,7 +111,7 @@ The refiner's **download_missing** switch only fetches auxiliary files. Use the 
 1. Open [Standard](example_workflows/Open%20H3%20Regenerate%202K.json) or [IC](example_workflows/Open%20H3%20Regenerate%202K%20IC.json) to match the model you installed. Both work without MiniMax H3 Pro.
 2. Choose a short clip in **Load Video**, or upload the [five-second hummingbird draft](docs/examples/hummingbird.mp4). **Load Open H3 Models** finds the example filenames in subfolders. If you have both encoders, it defaults to NVFP4. Use **text_encoder** to switch.
 3. Describe the subject and movement, for example “A hummingbird slowly lifts its bill. Sunlight catches its green and orange feathers.” You can also paste the original prompt or leave it blank for IC.
-4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/` with the resolution and strength in the filename.
+4. Keep **resolution** at `768p` and **framing** at `preserve`. Queue the workflow. **Save Video** writes to `ComfyUI/output/video/` with the main settings in the filename.
 5. Check the motion and fine detail. Keep the seed fixed and try `1080p` or `2K` when you're happy with the result.
 
 <p align="center">
@@ -194,7 +194,7 @@ Still stuck? [Report a bug](https://github.com/bardisty/comfyui-open-h3-regenera
 
 **Why is a one-second test slow?** The refiner pads short clips to 124 frames internally and removes the padding before export.
 
-**Can I render a full minute?** Yes. Leave [long_video](docs/REFERENCE.md#longer-videos) on `auto` and split shots at cuts if needed. At 2K, a minute of 16:9 video needs about 64 GB of temporary disk space for the joined frames alone. If the decoded source would take more than half of your free system RAM, the refiner reads MP4, MOV, MKV and WebM files in parts.
+**Can I render a full minute?** Yes. Leave [long_video](docs/REFERENCE.md#longer-videos) on `auto` and split shots at cuts if needed. At 2K, a minute of 16:9 video needs about 64 GB of temporary disk space for the joined frames alone. If the decoded source would take more than half of your free system RAM, the refiner tries to read MP4, MOV, MKV and WebM files in parts.
 
 [Technical reference](docs/REFERENCE.md#technical-reference) | [Development and tests](docs/REFERENCE.md#development)
 

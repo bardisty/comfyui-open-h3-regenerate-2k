@@ -161,9 +161,9 @@ def _tile_progress(vae, shape, done, report):
     total = chunks * len(split(height * 16)[0]) * len(split(width * 16)[0])
     count = 0
 
-    def tile_done(_module, inputs, _output):
+    def tile_done(_module, _inputs, output):
         nonlocal count
-        count += len(inputs[0])
+        count += len(output)
         # ComfyUI starts the pass over if it runs out of memory, so the count can exceed the total.
         report(done + min(1, count / total))
 

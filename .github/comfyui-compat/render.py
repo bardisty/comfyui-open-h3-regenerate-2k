@@ -201,14 +201,15 @@ def check_vae_shortcuts(vae):
     torch.testing.assert_close(video.encode_video(vae, pixels, 40), vae.encode(pixels))
 
 
-def write_clip(path, rate, size, count, *, rotation=0, uneven=False, codec="libx264"):
+def write_clip(path, rate, size, count, *, rotation=0, uneven=False, options=None, container=None):
     import av
     import numpy as np
 
-    with av.open(str(path), "w") as output:
-        stream = output.add_stream(codec, rate=rate)
+    with av.open(str(path), "w", options=container or {}) as output:
+        stream = output.add_stream("libx264", rate=rate)
         (stream.width, stream.height), stream.pix_fmt = size, "yuv420p"
-        stream.options = {"g": "250", "bf": "3"}  # A long way between keyframes, with reordered frames.
+        # By default, a long way between keyframes with reordered frames.
+        stream.options = options or {"g": "250", "bf": "3"}
         track = output.add_stream("aac", rate=48000)
         if rotation:
             stream.set_display_rotation(rotation)
@@ -230,7 +231,9 @@ def write_clip(path, rate, size, count, *, rotation=0, uneven=False, codec="libx
 
 def check_long_files(root):
     """A clip read in parts has to match ComfyUI's full read frame for frame."""
+    import av
     import comfy.model_management as mm
+    import numpy as np
     from comfy_api.latest import InputImpl
 
     from open_h3 import video
@@ -241,6 +244,7 @@ def check_long_files(root):
         ("ntsc.mp4", (1.7, 6.3), None),
         ("phone.mp4", (-7, 0), {"rate": Fraction(60), "size": (320, 180), "count": 500, "rotation": 90}),
         ("uneven.mkv", (0.4, 0), {"rate": Fraction(24), "size": (322, 182), "count": 260, "uneven": True}),
+        ("uneven.mkv", (0.4, 60), None),  # Trimmed past the end, where ComfyUI can't count Matroska frames.
         ("stream.ts", (0, 0), {"rate": Fraction(25), "size": (320, 180), "count": 260}),
     ):
         path = root / name
@@ -259,6 +263,39 @@ def check_long_files(root):
             for start in video.window_starts(full.count):
                 expected = full.window(start, (96, 64))
                 assert torch.equal(parts.window(start, (96, 64)), expected), (name, trim, crop, start)
+    # Frames shown just before a keyframe can be decoded after it, and MP4 seeks past them. Cut at every frame.
+    # Joined clips can show frames out of order, and ComfyUI stops a part at the first one past its end.
+    path = root / "out_of_order.mkv"
+    order = [*range(40), 44, 41, 42, 43, 40, *range(45, 90)]
+    with av.open(str(path), "w") as output:
+        stream = output.add_stream("mjpeg", rate=24)
+        stream.width, stream.height, stream.pix_fmt = 64, 32, "yuvj420p"
+        for i in range(len(order)):
+            frame = av.VideoFrame.from_ndarray(np.full((32, 64, 3), 2 * i, dtype=np.uint8), format="rgb24")
+            for packet in stream.encode(frame):
+                packet.dts, packet.pts = i, order[i] + 5  # A file can't show a frame before it's decoded.
+                output.mux(packet)
+    source = InputImpl.VideoFromFile(str(path))
+    full = source.get_components().images
+    for count in (2, 3, 8, 30, len(full)):
+        with patch.object(video, "part_count", return_value=count):
+            frames = video.Draft.read(source, False).frames
+        assert torch.equal(frames[:, ..., :3], full), ("out_of_order", count)
+    # Intra refresh has few clean places to start. A cut anywhere else returns damaged frames.
+    for name, options, container in (
+        ("open_gop.mp4", {"x264-params": "open-gop=1:keyint=12:bframes=3"}, {}),
+        ("fragmented.mp4", {"g": "12", "bf": "3"}, {"movflags": "frag_keyframe+empty_moov"}),
+        ("intra_refresh.mp4", {"x264-params": "intra-refresh=1:keyint=12:bframes=0"}, {}),
+    ):
+        path = root / name
+        write_clip(path, Fraction(24), (320, 180), 40, options=options, container=container)
+        source = InputImpl.VideoFromFile(str(path))
+        full = source.get_components().images
+        for count in (3, 4, len(full)):
+            with patch.object(video, "part_count", return_value=count):
+                frames = video.Draft.read(source, False).frames
+            assert torch.equal(frames[:, ..., :3], full), (name, count)
+            assert isinstance(frames, video.FileFrames) or name == "intra_refresh.mp4", (name, count)
 
 
 @contextmanager

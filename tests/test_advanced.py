@@ -306,11 +306,11 @@ class Recovery(unittest.TestCase):
         first, second = (checkpoints.save(self.latent) for _ in range(2))
         self.assertRegex(first.name, r"^h3_\d{8}_\d{6}_30x64_9s_[0-9a-f]{10}\.safetensors$")
         os.utime(first, (1, 1))
-        self.assertEqual(checkpoints.latest(), second.name)
+        self.assertEqual(checkpoints.latest(), second)
         renamed = first.rename(first.with_name("z.safetensors"))
-        self.assertEqual(checkpoints.latest(), second.name)
+        self.assertEqual(checkpoints.latest(), second)
         second.unlink()
-        self.assertEqual(checkpoints.latest(), renamed.name)
+        self.assertEqual(checkpoints.latest(), renamed)
 
     def test_final_text_keeps_warnings(self):
         fast = Mock()
@@ -325,9 +325,15 @@ class Recovery(unittest.TestCase):
             with patch.object(pipeline, "_RenderDecoder", return_value=decoder):
                 pipeline.run(*self.args, decoder="fast")
             pipeline.run(*self.args)
+            with patch.object(checkpoints, "save", side_effect=OSError("disk full")):
+                pipeline.run(*self.args)
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    pipeline.run(*self.args, checkpoint="keep")
         final = [line for line in logs.output if "Video ready" in line]
+        self.assertEqual(len(final), 3)
         self.assertIn("Fast decoder unavailable (full). Using the connected VAE.", final[0])
         self.assertTrue(final[1].endswith("Video ready"))
+        self.assertTrue(final[2].endswith("No recovery checkpoint was saved (disk full)."))
 
     def test_fast_decoder_fallback(self):
         fast = Mock()

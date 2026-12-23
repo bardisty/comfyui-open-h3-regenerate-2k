@@ -508,8 +508,8 @@ def refine(
                 prompt_frames.append(pixels if n_passes == 1 else pixels[::12].contiguous())
             del pixels
             bar.update((index + 1) * BLOCKS // 3)
-        if not direct and not retry:
-            source.frames = None  # A long clip can hold tens of GB that sampling needs.
+        if not direct:
+            source.release(retry=retry)  # A long clip can hold tens of GB that sampling needs.
 
         positives = []
         if ic:
@@ -596,7 +596,7 @@ def refine(
             return passes(length, retry=True)
         except Exception as exc:
             mm.raise_non_oom(exc)
-            stage("Single pass ran out of memory. Retrying in overlapping windows.", level=logging.WARNING)
+            stage("Single pass ran out of memory. Using overlapping windows.", level=logging.WARNING)
         # Release the exception traceback (and tensors) before retrying.
         mm.soft_empty_cache()
         length = WINDOW
@@ -650,12 +650,10 @@ def run(
         stage("Saving recovery checkpoint")
         try:
             path = checkpoints.save(latent)
-        except OSError:
+        except OSError as exc:
             if checkpoint == "keep":
                 raise
-            logging.warning(
-                "Open H3 could not write a recovery checkpoint. Continuing to decode.", exc_info=True
-            )
+            stage(f"No recovery checkpoint was saved ({exc}).", level=logging.WARNING)
 
     def report(done):
         progress.update(progress.total - round((len(latent["samples"]) - done) * BLOCKS))
@@ -675,10 +673,11 @@ def run(
         if not isinstance(exc, Exception):
             raise
         # ComfyUI's error dialog only shows this text. It needs the original type to recognize an OOM.
-        message = f"{exc}\n\n{hint}"
+        message, args = f"{exc}\n\n{hint}", exc.args
         exc.args = (message,)
         if str(exc) == message:
             raise
+        exc.args = args
         raise RuntimeError(message) from exc
     if path and checkpoint == "on failure":
         try:

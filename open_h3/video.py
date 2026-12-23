@@ -5,12 +5,16 @@ import math
 import mmap
 import shutil
 import tempfile
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cache
+from itertools import pairwise
 
 import torch
 import torch.nn.functional as F
+
+from .progress import stage
 
 FPS = 24
 WINDOW = 124
@@ -178,27 +182,109 @@ def part_count(source, size, free):
     return math.ceil(size / max(1, min(PART_BYTES, free // 4)))
 
 
+def safe_cut(cut, keyframes):
+    """Move a cut that falls between a keyframe's decode and display times to its display time.
+
+    MP4 seeks by decode time. From there it would start at that keyframe and lose the frames shown just before it.
+    """
+    for decoded, displayed in keyframes:
+        if decoded <= cut < displayed:
+            cut = displayed
+    return cut
+
+
+def _thumbnails(video, first, last, keyframes=None):
+    """Return the timestamp and a small gray copy of each frame ComfyUI would return for this range."""
+    import av
+    import comfy.model_management as mm
+
+    frames = []
+    with av.open(video.get_stream_source(), mode="r") as container:
+        stream = container.streams.video[0]
+        stream.thread_type = "AUTO"
+        if first:
+            container.seek(first, stream=stream)
+        for packet in container.demux(stream):
+            mm.throw_exception_if_processing_interrupted()
+            if keyframes is not None and packet.is_keyframe and None not in (packet.dts, packet.pts):
+                keyframes.append((packet.dts, packet.pts))
+            try:
+                decoded = packet.decode()
+            except av.error.InvalidDataError:
+                continue  # ComfyUI skips damaged packets too.
+            for frame in decoded:
+                if frame.pts is None or frame.pts < first:
+                    continue
+                if frame.pts >= last:
+                    return frames
+                small = frame.reformat(width=64, height=64, format="gray").to_ndarray()
+                frames.append((frame.pts, small.astype("int16")))
+    return frames
+
+
+def split_times(video, length):
+    """Split a clip into parts of about length frames.
+
+    Return where each part starts, in seconds, then where the last one ends (None for the end of the file).
+    Every part decodes to the same frames as the whole clip. Some files have few places where that works or
+    none, such as H.264 with intra refresh and some joined clips. They get fewer and larger parts.
+    """
+    import av
+
+    with av.open(video.get_stream_source(), mode="r") as container:
+        tick = float(container.streams.video[0].time_base)
+    start, duration = video.get_active_trim_window()
+    first = int(start / tick)
+    last = int((start + duration) / tick) if duration else math.inf
+    keyframes = []
+    whole = _thumbnails(video, first, last, keyframes)
+    keyframes.sort()
+    shown = sorted(pts for pts, _ in whole)
+    wanted = {safe_cut(shown[i], keyframes) for i in range(length, len(shown), length)}
+
+    def in_order(cut):
+        # Joined clips can show frames out of order. Every frame before a cut has to come before every one after it.
+        return all(pts < cut for pts, _ in whole[: bisect_left(shown, cut)])
+
+    @cache
+    def clean(start, end):
+        part = _thumbnails(video, start, end)
+        expected = [frame for frame in whole if start <= frame[0] < end]
+        return len(part) == len(expected) and all(
+            pts == other and abs(small - copy).max() <= 2
+            for (pts, small), (other, copy) in zip(part, expected, strict=True)
+        )
+
+    cuts = sorted(cut for cut in wanted if first < cut < last and in_order(cut))
+    # Dropping a cut joins two parts, so check until every part that's left is clean. The first one starts like
+    # the whole clip does.
+    while dirty := {
+        start for start, end in zip(cuts, [*cuts, last][1:], strict=True) if not clean(start, end)
+    }:
+        cuts = [cut for cut in cuts if cut not in dirty]
+    ends = [bisect_left(shown, cut) for cut in [*cuts, math.inf]]
+    largest = max(end - begin for begin, end in pairwise([0, *ends]))
+    if wanted and not cuts:
+        stage("This file can't be split cleanly. Reading all of it into memory.", level=logging.WARNING)
+    elif (
+        largest > 2.5 * length
+    ):  # There's room for a part twice as long, which is what one dropped cut makes.
+        stage("This file only splits into a few large parts, which take more memory.", level=logging.WARNING)
+    # Halfway between two timestamps, rounding can't drop a frame or repeat it in the next part.
+    return [start, *((cut + 0.5) * tick for cut in cuts), (last + 0.5) * tick if duration else None]
+
+
 class FileFrames:
     """Frames of a long file, decoded a few seconds at a time by ComfyUI. Index it like a frame batch."""
 
     ndim = 4
 
-    def __init__(self, video, count, parts):
-        import av
-
+    def __init__(self, video, count, edges):
         self.video = video
         self.count = count
-        with av.open(video.get_stream_source(), mode="r") as container:
-            tick = float(container.streams.video[0].time_base)
-        start, duration = video.get_active_trim_window()
-        first = int(start / tick)
-        length = video.get_duration() / tick
-        # Cut halfway between two timestamps, so rounding can't drop a frame or repeat it in the next part.
-        cuts = [(first + round(length * i / parts) + 0.5) * tick for i in range(1, parts)]
-        end = (int((start + duration) / tick) + 0.5) * tick if duration else None
-        self.edges = [start, *cuts, end]
+        self.edges = edges
         self.starts = [0]  # First frame of each part read so far, then of the next one.
-        self.part = None
+        self.first, self.part = 0, None
         self.shape = (count, *self._frame(0).shape) if count else (0, 0, 0, 3)
 
     def __len__(self):
@@ -211,33 +297,28 @@ class FileFrames:
         return torch.stack([self._frame(int(i))[tuple(rest)] for i in rows])
 
     def _frame(self, index):
-        while True:
-            part = bisect_right(self.starts, index) - 1
-            frames = self._read(part)
-            if index < self.starts[part + 1]:
-                return frames[index - self.starts[part]].clone()
+        while self.part is None or not self.first <= index < self.first + len(self.part):
+            self._read(bisect_right(self.starts, index) - 1)
+        return self.part[index - self.first].clone()
 
-    def _read(self, part):
+    def _read(self, number):
         from comfy_api.latest import InputImpl
 
-        if self.part is None or self.part[0] != part:
-            self.part = None  # Free the last part before decoding the next one.
-            start, end = self.edges[part : part + 2]
-            clip = InputImpl.VideoFromFile(
-                self.video.get_stream_source(),
-                start_time=start,
-                duration=0 if end is None else end - start,
-                crop=self.video.get_active_crop_rect(),
+        self.part = None  # Free the last part before decoding the next one.
+        start, end = self.edges[number : number + 2]
+        clip = InputImpl.VideoFromFile(
+            self.video.get_stream_source(),
+            start_time=start,
+            duration=0 if end is None else end - start,
+            crop=self.video.get_active_crop_rect(),
+        )
+        self.first, self.part = self.starts[number], clip.get_components().images
+        if number == len(self.starts) - 1:
+            self.starts.append(self.first + len(self.part))
+        if len(self.starts) == len(self.edges) and self.starts[-1] != self.count:
+            raise ValueError(
+                "Can't read this long video in parts. Re-encode it, or trim it to a shorter clip."
             )
-            self.part = part, clip.get_components().images
-            if part == len(self.starts) - 1:
-                self.starts.append(self.starts[part] + len(self.part[1]))
-            # A damaged index can still lose frames.
-            if len(self.starts) == len(self.edges) and self.starts[-1] != self.count:
-                raise ValueError(
-                    "Can't read this long video in parts. Re-encode it, or trim it to a shorter clip."
-                )
-        return self.part[1]
 
 
 def read_video(source):
@@ -247,18 +328,20 @@ def read_video(source):
 
     if isinstance(source, InputImpl.VideoFromFile):
         free = mm.get_free_memory(torch.device("cpu"))
-        dimensions = source.get_dimensions()
-        if part_count(source, source_bytes(source.get_frame_count(), dimensions), free) > 1:
-            start, duration = source.get_active_trim_window()
-            # ComfyUI crops each frame before storing it. A 2 x 2 corner, its smallest crop, keeps
-            # the exact frame count, rate and audio.
-            probe = InputImpl.VideoFromFile(
-                source.get_stream_source(), start_time=start, duration=duration, crop=(0, 0, 2, 2)
-            ).get_components()
-            size = source_bytes(len(probe.images), dimensions)
-            parts = part_count(source, size, free)
-            logging.info("Open H3 reads this %.1f GB source in %d part(s)", size / 1e9, parts)
-            return FileFrames(source, len(probe.images), parts), probe.audio, probe.frame_rate
+        try:
+            size = source.get_dimensions()
+            count = math.ceil(source.get_duration() * source.get_frame_rate())
+        except (ValueError, OSError):
+            count = 0  # Metadata only decides how to read the clip. ComfyUI may still decode it.
+        if count > 0 and (parts := part_count(source, source_bytes(count, size), free)) > 1:
+            stage("Checking where this long clip can be split")
+            edges = split_times(source, math.ceil(count / parts))
+            if len(edges) > 2:
+                stage("Counting frames and reading the soundtrack")
+                # ComfyUI crops each frame before storing it. A 2 x 2 corner, its smallest crop, keeps
+                # the exact frame count, rate and audio.
+                probe = source.as_cropped(0, 0, 2, 2).get_components()
+                return FileFrames(source, len(probe.images), edges), probe.audio, probe.frame_rate
     components = source.get_components()
     return components.images, components.audio, components.frame_rate
 
@@ -284,6 +367,13 @@ class Draft:
             end = round(count * audio["sample_rate"] / FPS)
             audio = {**audio, "waveform": audio["waveform"][..., :end]}
         return cls(frames, fps, count, audio)
+
+    def release(self, *, retry):
+        """Free the decoded source before sampling. A retry can only read a file again if it's in parts."""
+        if isinstance(self.frames, FileFrames):
+            self.frames.part = None
+        elif not retry:
+            self.frames = None
 
     @property
     def portrait(self):

@@ -2,7 +2,9 @@
 
 import importlib.util
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -166,17 +168,26 @@ class NodeInputs(unittest.TestCase):
         node = self.nodes.OpenH3LoadCheckpoint
         latest = self.nodes.LATEST_CHECKPOINT
         with (
-            patch.object(self.nodes.checkpoints, "directory", return_value=Path("latents")),
-            patch.object(self.nodes.checkpoints, "latest", side_effect=["a", "b", "b", None]),
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(self.nodes.checkpoints, "directory", return_value=Path(folder)),
             patch.object(self.nodes.checkpoints, "load") as load,
         ):
             self.assertEqual(node.define_schema().inputs[0].default, latest)
-            self.assertEqual([node.fingerprint_inputs(latest) for _ in range(2)], ["a", "b"])
+            self.assertIsNone(node.fingerprint_inputs(latest))
+            with self.assertRaisesRegex(FileNotFoundError, "No checkpoints"):
+                node.execute(latest)
+            seen = []
+            # A second file, then the same name written again.
+            for name, time in (("a", 1), ("b", 2), ("b", 3)):
+                path = Path(folder, f"{name}.safetensors")
+                path.touch()
+                os.utime(path, (time, time))
+                seen += [node.fingerprint_inputs(latest)] * 2
+                self.assertEqual(seen[-1], node.fingerprint_inputs(latest))
+            self.assertEqual(len(set(seen)), 3)
             self.assertEqual(node.fingerprint_inputs("c"), "c")
             node.execute(latest)
-            load.assert_called_once_with("b")
-            with self.assertRaisesRegex(FileNotFoundError, "latents"):
-                node.execute(latest)
+            load.assert_called_once_with("b.safetensors")
 
     def test_example_names_reuse_nested_files_and_respect_explicit_selection(self):
         loader = self.nodes.OpenH3Loader

@@ -96,7 +96,7 @@ class Preflight(unittest.TestCase):
         av.open.return_value.__enter__.return_value.format.name = "mov,mp4,m4a,3gp,3g2,mj2"
         for draft, free, expected, warning in (
             (file, 100, True, None),
-            (file, 64, True, "in parts"),
+            (file, 64, True, "try to read"),
             (joined, 64, True, None),
             (joined, 40, True, "single MP4"),
             (None, 1, False, None),
@@ -111,7 +111,7 @@ class Preflight(unittest.TestCase):
                 line = f"Source frames   44.79 GB in system RAM   {free}.00 GB free"
                 self.assertEqual(line in report, expected)
                 self.assertEqual(
-                    [w for w in ("in parts", "single MP4") if w in report], [warning] * bool(warning)
+                    [w for w in ("try to read", "single MP4") if w in report], [warning] * bool(warning)
                 )
 
     def test_crop_warning_and_invalid_settings(self):

@@ -188,7 +188,9 @@ def _source_memory(draft, size):
     free = mm.get_free_memory(torch.device("cpu"))
     lines = [f"Source frames   {size / 1e9:.2f} GB in system RAM   {free / 1e9:.2f} GB free"]
     if part_count(draft, size, free) > 1:
-        lines.append("The refiner reads this clip in parts to save memory.")
+        lines.append(
+            "The refiner will try to read this clip in parts to save memory. A few files can't be split."
+        )
     elif size > free:
         lines.append("Not enough system RAM. Save the clip as a single MP4 file first, or shorten it.")
     return lines
