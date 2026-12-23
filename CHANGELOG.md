@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3
+## 0.2.0
 
 Long videos no longer fade from one window to the next, and long clips need less system RAM. Wrong settings stop a render before the models load, a full disk stops it before sampling, and downloads resume by themselves after a dropped connection.
 
@@ -31,7 +31,7 @@ Long videos no longer fade from one window to the next, and long clips need less
 
 Saved workflows keep their settings.
 
-[Installation and examples](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/tree/v0.1.3#installation) | [All changes](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/compare/v0.1.2...v0.1.3)
+[Installation and examples](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/tree/v0.2.0#installation) | [All changes](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/compare/v0.1.2...v0.2.0)
 
 ## 0.1.2
 
