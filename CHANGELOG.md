@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.2.0
+
+Long videos no longer fade from one window to the next, and long clips need less system RAM. Wrong settings stop a render before the models load, a full disk stops it before sampling, and downloads resume by themselves after a dropped connection.
+
+### Long videos
+
+- Each window now continues from the finished end of the one before it. Before, each one made up its own small details, and you could see a half-second fade where two windows met. On an RTX 5080 at 768p with the default three steps, 8.5 to 24% of pixels used to differ strongly between two windows' versions of the same frames. Now it's under 0.1%. [Measurements and known limits](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/pull/18)
+- With the same seed and settings, videos that need more than one window will look a little different from 0.1.2. Some lengths also need one more window. An exact minute takes 13 instead of 12.
+- If an MP4, MOV, MKV or WebM clip would fill more than half of your free system RAM, the refiner reads it in parts. In a test with 10 seconds of 1080p, memory use peaked at 5.6 GB instead of 11.3 GB. A few files can't be split cleanly, so they are still read in full.
+
+### Fewer wasted renders
+
+- The refiners check your prompt, settings, clip length and adapters before ComfyUI loads about 42 GB of models.
+- **Open H3 Regenerate 2K** and the IC node claim temporary disk space for results of 4 GB or more before sampling. A full disk used to end the render after all the sampling was done.
+- **Open H3 Preflight** shows how much system RAM your clip needs and how much is free.
+
+### Recovery
+
+- If decoding fails, the error names the saved checkpoint and the Recover Video workflow.
+- **Load Open H3 Checkpoint** can load the latest checkpoint for you, and Recover Video now does. New checkpoint names include the output size and length. Checkpoints from 0.1.2 still load.
+- A failed render frees its RAM and temporary files right away.
+
+### Downloads and settings
+
+- Model downloads retry after a dropped connection and continue where they stopped. One progress bar covers the whole set.
+- The progress bar moves during standard VAE decoding, and warnings stay in the node's final text.
+- **Regeneration strength** is no longer hidden under Advanced on the FL2VA refiner. Resolutions are listed from 768p to 4K.
+- The example workflows add the resolution and main settings to output filenames.
+
+Saved workflows keep their settings.
+
+[Installation and examples](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/tree/v0.2.0#installation) | [All changes](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/compare/v0.1.2...v0.2.0)
+
 ## 0.1.2
 
 Open H3 now skips unused chunks during standard VAE decoding and processes long videos one stage at a time across windows.
