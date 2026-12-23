@@ -312,6 +312,38 @@ class Recovery(unittest.TestCase):
         second.unlink()
         self.assertEqual(checkpoints.latest(), renamed)
 
+    def test_a_kept_error_does_not_hold_on_to_frames(self):
+        held = []
+
+        class Frames:
+            pass
+
+        def refine(*_, **__):
+            source = Frames()
+            held.append(weakref.ref(source))
+            return self.latent
+
+        def broken_decode(*_, **__):
+            joined = Frames()
+            held.append(weakref.ref(joined))
+            raise error
+
+        # An OSError with a number is wrapped, so the frames hang on to its cause.
+        for error in (RuntimeError("failed"), OSError(28, "disk full")):
+            held.clear()
+            with (
+                self.subTest(error=error),
+                patch.object(pipeline, "refine", refine),
+                patch.object(pipeline, "decode", broken_decode),
+                self.assertLogs(level="WARNING"),
+            ):
+                try:
+                    pipeline.run(*self.args)
+                except RuntimeError as exc:
+                    kept = exc
+                self.assertIsNotNone(kept.__traceback__)
+                self.assertEqual([ref() for ref in held], [None, None])
+
     def test_final_text_keeps_warnings(self):
         fast = Mock()
         fast.decode.side_effect = torch.OutOfMemoryError("full")

@@ -1,9 +1,11 @@
 import gc
 import math
+import os
 import random
 import sys
 import tempfile
 import unittest
+import weakref
 from contextlib import ExitStack
 from fractions import Fraction
 from itertools import pairwise
@@ -308,13 +310,79 @@ class LongVideos(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "GB free"):
                     frame_buffer(3, 5, 4, root)
 
+    def test_buffer_claims_space_where_truncate_does_not(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(video, "MEMORY_LIMIT", 1):
+            # Linux has posix_fallocate. The stand-in still has to size the file for the mapping.
+            claim = Mock(side_effect=lambda file, _, size: os.ftruncate(file, size))
+            with patch.object(video.os, "posix_fallocate", claim, create=True):
+                self.assertEqual(frame_buffer(2, 4, 4, root).shape, (2, 4, 4, 3))
+            self.assertEqual(claim.call_args.args[1:], (0, 2 * 4 * 4 * 3 * 4))
+            full = Mock(side_effect=OSError(28, "No space left on device"))
+            with patch.object(video.os, "posix_fallocate", full, create=True), self.assertRaises(OSError):
+                frame_buffer(2, 4, 4, root)
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_space_for_a_large_result_is_claimed_once_before_sampling(self):
+        real = decode.frame_buffer
+        for limit, first in ((1, "claim"), (1 << 40, "sample")):
+            events = []
+
+            def claim(*args, events=events):
+                events.append("claim")
+                return real(*args)
+
+            with (
+                self.subTest(limit=limit),
+                patch.object(video, "MEMORY_LIMIT", limit),
+                patch.object(decode, "frame_buffer", claim),
+            ):
+                self.run_pipeline(False, False, on_sample=lambda events=events: events.append("sample"))
+            self.assertEqual(events[0], first)
+            self.assertEqual((events.count("claim"), events.count("sample")), (1, 3))
+
+        with (
+            patch.object(video, "MEMORY_LIMIT", 1),
+            patch.object(decode, "frame_buffer", side_effect=OSError("disk full")),
+            self.assertRaisesRegex(OSError, "^disk full$"),
+        ):
+            self.run_pipeline(
+                False, False, on_sample=lambda: self.fail("Sampled without space for the result")
+            )
+
+    def test_an_error_while_sampling_releases_the_source_and_the_claimed_space(self):
+        held = []
+        read, claim = Draft.read, decode.frame_buffer
+
+        def keep(create):
+            def wrapper(*args):
+                result = create(*args)
+                held.append(weakref.ref(result))
+                return result
+
+            return wrapper
+
+        def fail():
+            raise RuntimeError("sampling broke")
+
+        with (
+            patch.object(video, "MEMORY_LIMIT", 1),
+            patch.object(pipeline.Draft, "read", keep(read)),
+            patch.object(decode, "frame_buffer", keep(claim)),
+        ):
+            try:
+                self.run_pipeline(False, False, on_sample=fail)
+            except RuntimeError as exc:
+                kept = exc
+        self.assertEqual(str(kept), "sampling broke")
+        self.assertEqual([ref() for ref in held], [None, None])
+
     def test_pipeline_joins_and_reuses_weights(self):
         for ic in (False, True):
             for crop in (False, True):
                 with self.subTest(ic=ic, crop=crop):
                     self.run_pipeline(ic, crop)
 
-    def run_pipeline(self, ic, crop):
+    def run_pipeline(self, ic, crop, on_sample=lambda: None):
         with ExitStack() as stack:
             root = stack.enter_context(tempfile.TemporaryDirectory())
             mm = Mock()
@@ -355,7 +423,7 @@ class LongVideos(unittest.TestCase):
 
             vae.encode.side_effect = encode
             vae.decode.side_effect = lambda _: windows.pop(0).unsqueeze(0)
-            pipeline.sample.side_effect = lambda model, ref, cond, initial, anchor, seed: initial
+            pipeline.sample.side_effect = lambda model, ref, cond, initial, *_: (on_sample(), initial)[1]
             result, images, latent = pipeline.run(
                 source,
                 model,

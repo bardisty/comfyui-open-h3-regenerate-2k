@@ -9,11 +9,12 @@ import torch
 
 from . import checkpoints, weights
 from .adapters import BLOCKS, LARGE_PASS_TOKENS, Refinement, check_base
-from .decode import available_memory, check_decoder_memory, decode, prepare_decoder
+from .decode import available_memory, check_decoder_memory, decode, joined_frames, prepare_decoder
 from .motion import MotionGuide, encode_guide
 from .progress import Progress, ready, stage
 from .video import (
     FPS,
+    FREE_SPACE,
     IC_FRAMES,
     MAX_SINGLE,
     WINDOW,
@@ -374,6 +375,7 @@ def refine(
     motion_guidance=0.0,
     *,
     render_decoder=None,
+    before_sampling=None,
 ):
     import comfy.model_management as mm
     import folder_paths
@@ -427,7 +429,8 @@ def refine(
             temp = folder_paths.get_temp_directory()
             if disk_space(temp)[1] < need:
                 raise OSError(
-                    f"Open H3 needs {need / 1e9:.1f} GB free in {temp}. Try a shorter clip or lower resolution."
+                    f"Open H3 needs {need / 1e9:.1f} GB free in {temp}. Try a shorter clip or lower resolution. "
+                    + FREE_SPACE
                 )
             return temp, need
         return None
@@ -548,6 +551,8 @@ def refine(
                 references[index] = None
             bar.update(round(prep_total * (2 + (index + 1) / n_passes) / 3))
 
+        if before_sampling:
+            before_sampling(count, length, (out_w, out_h))
         patched = model.clone()
         refinement = Refinement(patched, paths, sigmas, sharp, on_block, frames=length)
         latents = []
@@ -591,17 +596,21 @@ def refine(
             latent["open_h3_audio"] = {**audio, "waveform": audio["waveform"][..., :end].cpu()}
         return latent
 
-    if not direct and long_video == "auto" and length > WINDOW:
-        try:
-            return passes(length, retry=True)
-        except Exception as exc:
-            mm.raise_non_oom(exc)
-            stage("Single pass ran out of memory. Using overlapping windows.", level=logging.WARNING)
-        # Release the exception traceback (and tensors) before retrying.
-        mm.soft_empty_cache()
-        length = WINDOW
-        check_storage(length)
-    return passes(length)
+    try:
+        if not direct and long_video == "auto" and length > WINDOW:
+            try:
+                return passes(length, retry=True)
+            except Exception as exc:
+                mm.raise_non_oom(exc)
+                stage("Single pass ran out of memory. Using overlapping windows.", level=logging.WARNING)
+            # Release the exception traceback (and tensors) before retrying.
+            mm.soft_empty_cache()
+            length = WINDOW
+            check_storage(length)
+        return passes(length)
+    finally:
+        # An error keeps passes() and everything it shares with this function. See ready().
+        source = None
 
 
 @ready("Video ready")
@@ -626,25 +635,39 @@ def run(
 ):
     render_decoder = _RenderDecoder(decoder) if decoder != "standard" else None
     progress = Progress()
-    latent = refine(
-        draft,
-        model,
-        clip,
-        vae,
-        prompt,
-        resolution,
-        draft_size,
-        sampler,
-        seed,
-        download_missing,
-        sharp,
-        start_sigma,
-        long_video,
-        progress=progress,
-        framing=framing,
-        motion_guidance=motion_guidance,
-        render_decoder=render_decoder,
-    )
+    joined = None
+
+    def reserve(count, length, size):
+        # Something else can fill the disk during sampling. Claim the space for a large result first, once
+        # motion guidance no longer needs its own.
+        nonlocal joined
+        if temporary_bytes(count, length, size, size):
+            joined = joined_frames(count, *size)
+
+    try:
+        latent = refine(
+            draft,
+            model,
+            clip,
+            vae,
+            prompt,
+            resolution,
+            draft_size,
+            sampler,
+            seed,
+            download_missing,
+            sharp,
+            start_sigma,
+            long_video,
+            progress=progress,
+            framing=framing,
+            motion_guidance=motion_guidance,
+            render_decoder=render_decoder,
+            before_sampling=reserve,
+        )
+    except BaseException:
+        joined = None  # Shared with refine(), like its source. See the end of refine().
+        raise
     path = None
     if checkpoint != "off":
         stage("Saving recovery checkpoint")
@@ -661,7 +684,12 @@ def run(
     fast = render_decoder.fast if render_decoder else None
     try:
         video, frames = decode(
-            latent, vae, decoder if fast is not None else "standard", report=report, fast=fast
+            latent,
+            vae,
+            decoder if fast is not None else "standard",
+            report=report,
+            fast=fast,
+            frames=joined,
         )
     except BaseException as exc:  # ComfyUI's cancel isn't an Exception.
         if path is None:

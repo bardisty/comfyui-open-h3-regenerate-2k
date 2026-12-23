@@ -191,20 +191,25 @@ def _standard_decode_slice(vae, z, length, count, lo, hi):
     return z[:, :, t_start:t_end], frame_offset, hi - frame_offset
 
 
-def decode(latent, vae, decoder="standard", download_missing=False, report=None, *, fast=None):
-    import comfy.model_management as mm
+def joined_frames(count, width, height):
+    """Create the frame batch that the decoded windows are joined in."""
     import folder_paths
+
+    temp = Path(folder_paths.get_temp_directory())
+    temp.mkdir(exist_ok=True, parents=True)
+    return frame_buffer(count, width, height, temp)
+
+
+def decode(latent, vae, decoder="standard", download_missing=False, report=None, *, fast=None, frames=None):
+    import comfy.model_management as mm
     from comfy_api.latest import InputImpl, Types
 
     length, starts, count, (out_w, out_h) = checkpoints.layout(latent)
     samples = latent["samples"]
     h, w = samples.shape[-2] * 16, samples.shape[-1] * 16
     top, left = (h - out_h) // 2, (w - out_w) // 2
-    frames = None
-    if len(starts) > 1:
-        temp = Path(folder_paths.get_temp_directory())
-        temp.mkdir(exist_ok=True, parents=True)
-        frames = frame_buffer(count, out_w, out_h, temp)
+    if len(starts) > 1 and frames is None:
+        frames = joined_frames(count, out_w, out_h)
     if fast is None and decoder != "standard":
         fast = prepare_decoder(decoder, download_missing)
     fast = check_decoder_memory(fast, decoder, samples[:1].shape)
