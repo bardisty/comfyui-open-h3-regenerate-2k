@@ -182,6 +182,7 @@ For IC, start with `up3`. Try `up4` for more change or `hf8` for eight steps sta
 | GPU memory runs out | Try `768p`, `draft_size = auto` and the standard decoder. For long clips, try `long_video = windows`. |
 | Fast decoder switches to the connected VAE | Check the node message or ComfyUI console. If VRAM is low, reduce the resolution. If the decoder file is missing or invalid, [check the installation](docs/REFERENCE.md#optional-fast-decoder). |
 | Progress pauses during decoding | Decoding can take minutes after sampling finishes. The fast decoder only moves the bar after each pass. Check the stage text and ComfyUI console. |
+| Not enough temporary space | Free some space, shorten the clip or lower the resolution. To use another drive, start ComfyUI with `--temp-directory` and a folder on that drive. |
 | Decoding failed or was canceled | [Recover the video](docs/REFERENCE.md#recover-a-video) from the checkpoint named in the error or console. Use `checkpoint = keep` to protect against export failures too. |
 
 Still stuck? [Report a bug](https://github.com/bardisty/comfyui-open-h3-regenerate-2k/issues/new?template=bug_report.yml). Only a short description is required.

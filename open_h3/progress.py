@@ -1,6 +1,7 @@
 """Human-readable stages alongside ComfyUI's numeric progress bar."""
 
 import logging
+import traceback
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -27,11 +28,21 @@ def stage(message, *, level=logging.INFO):
 
 @contextmanager
 def ready(message):
-    """Finish with this message and any warnings. The node only shows its latest stage."""
+    """Finish with this message and any warnings. The node only shows its latest stage.
+
+    ComfyUI keeps an error until the next run, and its traceback keeps every variable of the failed call. That
+    can be tens of GB of frames and the disk space claimed for the result, which recovery needs.
+    """
     seen = []
     token = _warnings.set(seen)
     try:
         yield
+    except BaseException as exc:
+        error = exc
+        while error is not None:
+            traceback.clear_frames(error.__traceback__)
+            error = error.__cause__ or error.__context__
+        raise
     finally:
         _warnings.reset(token)
     stage("   ".join([message, *seen]))

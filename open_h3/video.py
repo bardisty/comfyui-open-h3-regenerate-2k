@@ -3,6 +3,7 @@
 import logging
 import math
 import mmap
+import os
 import shutil
 import tempfile
 from bisect import bisect_left, bisect_right
@@ -23,6 +24,7 @@ STRIDE = 120
 BLEND = 12
 MEMORY_LIMIT = 4 * 1024**3
 PART_BYTES = 4 * 1024**3
+FREE_SPACE = "Free some space, or start ComfyUI with --temp-directory on another drive."
 IC_FRAMES = 113
 
 
@@ -442,11 +444,15 @@ def frame_buffer(count, width, height, temp_dir):
     if size < MEMORY_LIMIT:
         return torch.empty(shape, device="cpu", dtype=torch.float32)
     if shutil.disk_usage(temp_dir).free < size:
-        raise OSError(f"Open H3 needs {size / 1e9:.1f} GB free in {temp_dir} for the output frame batch.")
+        raise OSError(f"Open H3 needs {size / 1e9:.1f} GB free in {temp_dir} for the frames. {FREE_SPACE}")
     # torch.frombuffer retains the mapping for the lifetime of the storage,
     # including views held by ComfyUI's execution cache.
     with tempfile.TemporaryFile(dir=temp_dir) as backing:
-        backing.truncate(size)
+        if hasattr(os, "posix_fallocate"):
+            # On Linux, truncate() claims no space, and running out while writing the mapping crashes ComfyUI.
+            os.posix_fallocate(backing.fileno(), 0, size)
+        else:
+            backing.truncate(size)
         mapping = mmap.mmap(backing.fileno(), size)
     return torch.frombuffer(mapping, dtype=torch.float32).view(shape)
 
