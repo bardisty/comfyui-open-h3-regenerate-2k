@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.request
 from pathlib import Path
 
@@ -68,9 +69,20 @@ def resolve(comfyui, frontend, include_master=False):
 
 
 if __name__ == "__main__":
-    matrix = resolve(
-        os.getenv("COMFYUI", ""), os.getenv("FRONTEND") or "both", os.getenv("INCLUDE_MASTER") == "true"
-    )
+    # GitHub or PyPI being down for a moment says nothing about compatibility.
+    for wait in (10, 30, 60, None):
+        try:
+            matrix = resolve(
+                os.getenv("COMFYUI", ""),
+                os.getenv("FRONTEND") or "both",
+                os.getenv("INCLUDE_MASTER") == "true",
+            )
+            break
+        except (OSError, subprocess.CalledProcessError) as exc:
+            if wait is None:
+                raise
+            print(f"Version lookup failed, trying again in {wait} seconds: {exc}", flush=True)
+            time.sleep(wait)
     print(json.dumps(matrix, indent=2))
     if output := os.getenv("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as stream:
