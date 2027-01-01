@@ -315,10 +315,10 @@ click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
     --hash=sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4
     # via cookiecutter
-comfy-cli==1.32.0 \
-    --hash=sha256:087d0fe5032a2f6b9532c1c01c459b1c5896ab4af4ec0dfb91510a5f78798ea8 \
-    --hash=sha256:093a6010804ba997375aa61d0f06277335837c91fd960416c757b30fd88e6986
-    # via -r .github/publish/requirements.in
+comfy-cli==1.33.0 \
+    --hash=sha256:7197f3cb1c5451889ab61f71adc4f54048d184e090428a5dbd480fc7da37c9d9 \
+    --hash=sha256:9bc52928738570c6169109f7a9fa72d3ece9dde1571b3ee41d94697122b75da8
+    # via -r requirements.in
 comfy-sdk==0.8.0 \
     --hash=sha256:133619b3f7d934203387f6ec4238e07210f8e16b8da74ba1506ec40741d19e44 \
     --hash=sha256:ddfcfe0e773c2a71dd177918a6bbde90a46703552d4b6170bc6f0dfaa183d30f
@@ -882,7 +882,6 @@ typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
-    #   anyio
     #   comfy-cli
     #   posthog
     #   pydantic
